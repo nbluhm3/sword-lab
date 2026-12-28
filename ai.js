@@ -19,9 +19,9 @@ const NOTES = {
 };
 /* A short note when the AI isn't helping, or '' */
 export const note = () => available && wanted() && code() && Date.now() < restUntil ? NOTES[why] : '';
-export function wake() { restUntil = voiceRest = 0; why = voiceWhy = ''; slow = voiceSlow = 0; }
+export function wake() { restUntil = voiceRest = earRest = 0; why = voiceWhy = ''; slow = voiceSlow = 0; }
 
-async function send(what, wait, sound) {
+async function send(what, wait, sound, whole) {
   const stop = AbortSignal.timeout(wait);
   let r; try { r = await fetch(url, { method: 'POST', signal: stop, headers: { 'Content-Type': 'application/json', 'x-lab-code': code() }, body: JSON.stringify(what) }); }
   catch (e) { throw Object.assign(new Error('no answer'), { code: stop.aborted ? 'slow' : 'paused' }); }
@@ -29,7 +29,7 @@ async function send(what, wait, sound) {
   const got = await r.json().catch(() => { throw Object.assign(new Error('no answer'), { code: stop.aborted ? 'slow' : 'paused' }); });
   // A paused project answers 540, or with something that didn't come from the relay
   if (!r.ok) throw Object.assign(new Error('refused'), { reply: got.code, code: r.status === 540 ? 'paused' : got.code === 'stranger' || got.code === 'bad' ? 'setup' : NOTES[got.code] ? got.code : 'paused' });
-  return String(got.line || '');
+  return whole ? got : String(got.line || '');
 }
 /* Asks for one line. Gives back '' if it isn't usable, so Squire says its own */
 async function ask(what) {
@@ -90,6 +90,23 @@ export async function sound(text, patience = 5000) {
   if (++voiceSlow > 2) { voiceSlow = 0; voiceWhy = 'busy'; voiceRest = Date.now() + REST; }
   return null;
 }
+
+/* ---------- Listening with OpenAI ----------
+   The relay gives a pass that works for ten minutes. It's kept in memory only. Trouble here means Chrome listens instead */
+export const earChosen = value => memory('aiear', value === undefined ? undefined : value ? 'yes' : 'no') === 'yes';
+let earRest = 0, earWhy = '', ticket = null;
+const EAR_NOTES = { ...VOICE_NOTES, differs: '', sound: 'This browser couldn’t send the microphone to OpenAI.', bad: 'The relay in Supabase doesn’t know how to listen yet. Send it again with: supabase functions deploy squire' };
+export const hearing = () => available && earChosen() && !!code() && Date.now() >= earRest && !!navigator.mediaDevices?.getUserMedia && 'AudioWorkletNode' in window;
+export function deaf(why) { ticket = null; earWhy = EAR_NOTES[why] ? why : 'busy'; earRest = Date.now() + REST; }
+export const earNote = () => available && earChosen() ? !code() ? 'Listening with OpenAI needs your Lab code. Chrome is listening for now.' : Date.now() < earRest ? EAR_NOTES[earWhy].replace('The AI voice', 'Listening with OpenAI').replace(DEVICE, '') + ' Chrome is listening for now.' : '' : '';
+export const earTrouble = e => /credit|spend_limit|usage_limit|quota|billing/.test(`${e?.code} ${e?.type}`) ? 'credit' : 'busy';
+let asking;
+export const earPass = () => ticket && ticket.until * 1000 - Date.now() > 60000 ? Promise.resolve(ticket.pass) : asking ||= getPass().finally(() => asking = null);
+async function getPass() {
+  try { const got = await send({ kind: 'listen' }, 12000, false, true); if (!got.pass) throw Object.assign(new Error(), { code: 'busy' }); ticket = got; return got.pass; }
+  catch (e) { throw new Error(EAR_NOTES[e.reply] ? e.reply : e.code === 'slow' ? 'busy' : e.code || 'busy'); }
+}
+
 /* Gets a line ready before it's needed */
 export const prepare = text => { sound(text, 30000).catch(() => {}); };
 export const forgetWrong = () => wrong.clear();

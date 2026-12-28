@@ -12,7 +12,7 @@ export async function say(text, { voice = '', rate = .95, sound, begun } = {}) {
   window.speechSynthesis?.cancel(); player?.pause();
   if (sound) {
     const file = await sound(text).catch(() => null); if (me !== speaking) return;
-    if (file && await play(file, rate / .95, () => begun?.('recording')) || me !== speaking) return;
+    if (file && await play(file, rate / .95, () => me === speaking, () => begun?.('recording')) || me !== speaking) return;
   }
   if (!window.speechSynthesis) return;
   begun?.('device');
@@ -30,13 +30,16 @@ export async function say(text, { voice = '', rate = .95, sound, begun } = {}) {
   }
 }
 let player;   // the recording being played, if any
-/* Plays a recording to its end, or until hush(). Says false if this device couldn't play it */
-async function play(file, speed, begun) {
+/* Plays a recording to its end, or until wanted() is false. Says false if this device couldn't play it.
+   A phone may pause it, such as when the microphone or another app starts. Then it carries on from the same spot */
+async function play(file, speed, wanted, begun) {
   const url = URL.createObjectURL(file), a = player = new Audio(url); a.defaultPlaybackRate = a.playbackRate = speed;
-  let timer; const over = new Promise(done => { a.onended = a.onerror = a.onpause = done; });
-  try { await a.play(); begun(); timer = setTimeout(() => a.pause(), 5000 + (a.duration || 60) * 1000 / speed); await over; return true; }
+  let timer, pauses = 0, end; const over = new Promise(done => end = done);
+  a.onended = () => end(true); a.onerror = () => end(false);
+  a.onpause = () => { if (a.ended) return; if (!wanted()) return end(true); if (++pauses > 3) return end(false); setTimeout(() => wanted() ? a.play().catch(() => end(false)) : end(true), 250); };
+  try { await a.play(); begun(); timer = setTimeout(() => { end(true); a.pause(); }, 6000 + (a.duration || 60) * 1000 / speed); return await over; }
   catch { return false; }
-  finally { clearTimeout(timer); if (player === a) player = null; URL.revokeObjectURL(url); }
+  finally { clearTimeout(timer); a.onpause = null; if (player === a) player = null; URL.revokeObjectURL(url); }
 }
 export function hush() { speaking++; window.speechSynthesis?.cancel(); player?.pause(); current?.cancel(); }
 

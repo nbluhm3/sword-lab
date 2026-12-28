@@ -223,8 +223,13 @@ try { setTheme(localStorage.getItem('swordlab-theme')); } catch (e) {}
       <p class="hint">When time is up, you finish the verse you’re on first. Pauses don’t count.</p>
       <label class="check"><input type="checkbox" id="allowhints"> Allow hints</label>
       <label class="check"><input type="checkbox" id="autolisten"> Start listening as soon as Squire stops talking</label>
+      <div id="earbox" hidden>
+        <label class="check"><input type="checkbox" id="aiear"> Listen with OpenAI instead of Chrome</label>
+        <p class="hint">Uses about 2 cents of your OpenAI credit for each minute Squire listens, and needs your Lab code. Chrome takes over if it can’t be reached.</p>
+        <p class="hint" id="earstate" role="status"></p>
+      </div>
       <label class="check"><input type="checkbox" id="interrupt"> Let me interrupt by talking</label>
-      <p class="hint">If Squire goes quiet, stops partway or interrupts itself, turn this off. You can always tap the circle to jump in.</p>
+      <p class="hint">If Squire goes quiet, stops partway or interrupts itself, turn this off. With an OpenAI voice, or when OpenAI is listening, Squire always finishes first. You can always tap the circle to jump in.</p>
     </section>
     <section id="aibox" hidden>
       <h3>Squire’s AI</h3>
@@ -235,6 +240,7 @@ try { setTheme(localStorage.getItem('swordlab-theme')); } catch (e) {}
       <p class="hint" id="aistate" role="status"></p>
       <p class="hint">When AI words the reactions and hints, the verse you’re practicing, its themes, how it went and what you said go to Google’s Gemini. On its free plan, Google may use them to improve its products, and people may read them. Your notes and names are never sent. The app still decides what was right.</p>
       <p class="hint">If you choose an OpenAI voice, everything Squire says out loud goes to OpenAI, including references, parts of verses in questions and hints, and your progress summary. OpenAI says it doesn’t train on this and keeps it for up to 30 days. Spoken lines are also saved on this device.</p>
+      <p class="hint">If OpenAI is listening, your voice goes to OpenAI while Squire’s microphone is on, along with anything else it picks up nearby. The verse isn’t sent with it, so OpenAI can’t use it to fill in your mistakes. The same 30 days and no training apply. Sword Lab doesn’t record or keep your voice.</p>
     </section>
     <section class="needs-cloud">
       <h3>Phone and computer syncing</h3>
@@ -257,7 +263,7 @@ try { setTheme(localStorage.getItem('swordlab-theme')); } catch (e) {}
     <section>
       <h3>About</h3>
       <p>Sword Lab is for trying new ideas. It is separate from Sword: your verses here stay on this device, and nothing you do here changes Sword.</p>
-      <p>In the out loud quiz and with Squire, your browser turns your speech into text. In Chrome, that usually means your voice is sent to Google while you recite. Sword Lab does not record or keep it.</p>
+      <p>In the out loud quiz and with Squire, your browser turns your speech into text. In Chrome, that usually means your voice is sent to Google while you recite. With Squire, you can choose OpenAI instead. Sword Lab does not record or keep it.</p>
     </section>
   </div>
 </dialog>

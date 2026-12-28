@@ -7,6 +7,7 @@ import { makeQuiz, judge, andList } from './questions.js';
 import { dayName, known } from './progress.js';
 import * as voice from './voice.js';
 import * as ai from './ai.js';
+import { openBestEar } from './listen.js';
 import { canTalk, openEar, command, whileReciting, withoutEcho, echoed, interrupts } from './talk.js';
 
 const MIC = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.500 6.500 0 0 0 13 0M12 18v3"/></svg>';
@@ -31,11 +32,13 @@ function setupChoices() {
     pick.value = made ? 'openai:' + made : list.some(v => v.voiceURI === chosen) ? chosen : ''; pick.disabled = !ai.available && list.length < 2; $('novoices').hidden = ai.available || list.length !== 1; $('voiceinfo').hidden = !ai.available;
   };
   $('aibox').hidden = !ai.available; $('useai').checked = ai.wanted(); $('aicode').value = ai.code();
-  $('useai').onchange = () => { ai.wanted($('useai').checked); ai.wake(); draw(); }; $('aicode').onchange = () => { ai.code($('aicode').value.trim()); ai.wake(); $('aistate').textContent = ''; };
+  $('useai').onchange = () => { ai.wanted($('useai').checked); ai.wake(); draw(); }; $('aicode').onchange = () => { ai.code($('aicode').value.trim()); ai.wake(); $('aistate').textContent = ''; $('earstate').textContent = ai.earNote(); };
   $('aicheck').onclick = async () => {
     $('aicode').onchange(); const say = t => $('aistate').textContent = t; if (!ai.code()) return say('Type your Lab code first.');
     $('aicheck').disabled = true; say('Checking…'); say(await ai.check() || 'It works. Squire’s AI is ready.'); $('aicheck').disabled = false;
   };
+  $('earbox').hidden = !ai.available; const tellEar = () => $('earstate').textContent = ai.earNote();
+  $('aiear').checked = ai.earChosen(); $('aiear').onchange = () => { ai.earChosen($('aiear').checked); ai.wake(); tellEar(); }; $('settings').addEventListener('click', tellEar);
   fill(); window.speechSynthesis?.addEventListener?.('voiceschanged', fill); $('settings').addEventListener('click', fill);
   let trying = false;
   const sample = async () => {
@@ -89,13 +92,14 @@ function to(state) { session.state = state; clock(!['rest', 'problem', 'ready'].
 function clock(on) { if (!on) session.held ||= Date.now(); else if (session.held) { session.began += Date.now() - session.held; session.held = 0; } }
 const timeUp = () => { const m = minutes(); return m > 0 && (session.held || Date.now()) - session.began >= m * 6e4; };
 
-/* Says one line, then calls after(). The microphone may already be open so you can talk over it */
+/* Says one line, then calls after(). The microphone may already be open so you can talk over it.
+   Not with an OpenAI voice: on a phone, the microphone can pause the sound, or hear Squire and take it for you */
 async function speak(line, after, state = 'talk') {
   hushAll(); keepLine(); awake(true);
   const me = turn, loud = session.loud = sayable(line, [verse()?.data.ref, ...(session.q?.refs || [])]); let began = Date.now();
   session.line = line; session.after = after; session.speaking = true; to(state);
-  if (autoListen() && interrupting() && !session.oneAtATime) ear = openEar({ onText: t => { if (me === turn && session.speaking && interrupts(t, loud)) cutIn(); else if (me === turn && !session.speaking) session.onText?.(t); }, onTrouble: code => { if (me !== turn) return; ear = null; if (!session.speaking) session.onTrouble?.(code); } });
-  const withEar = !!ear;
+  if (autoListen() && interrupting() && !session.oneAtATime && !ai.voiceName() && !ai.hearing()) ear = openEar({ onText: t => { if (me === turn && session.speaking && interrupts(t, loud)) cutIn(); else if (me === turn && !session.speaking) session.onText?.(t); }, onTrouble: code => { if (me !== turn) return; ear = null; if (!session.speaking) session.onTrouble?.(code); } });
+  const withEar = !!ear; if (autoListen() && ai.hearing()) ai.earPass().catch(() => {});   // so listening can start right away
   await say(loud, () => began = Date.now());
   if (me !== turn || !session.speaking) return;
   // If the open microphone seems to choke the voice, take strict turns for the rest of this session
@@ -121,7 +125,7 @@ function listen(onText, onQuiet, wait) {
   session.onText = hear; session.onTrouble = code => { if (me === turn) trouble(code); };
   if (ear) return hear(ear.text());
   session.loud = '';
-  ear = openEar({ onText: t => session?.onText(t), onTrouble: code => { if (me === turn) { ear = null; trouble(code); } } });
+  ear = openBestEar({ onText: t => { if (me === turn) session?.onText(t); }, onTrouble: code => { if (me === turn) { ear = null; trouble(code); } }, onSwitch: () => { if (me === turn) draw(); } });
   hear('');
 }
 function trouble(code) { hushAll(); awake(false); session.problem = code === 'stopped' ? 'Listening keeps stopping on this device.' : app.trouble({ message: code }); session.then = resume; to('problem'); }
@@ -342,6 +346,7 @@ function choose(tapped) {
 }
 
 /* ---------- The screens ---------- */
+const hears = () => ai.hearing() ? 'Listening with OpenAI' : 'Listening';
 function draw(line) {
   const { el, box, button, plural } = app, page = (...kids) => $('squirebody').replaceChildren(...kids.filter(Boolean)), v = session && verse();
   $('squireend').hidden = !session;
@@ -362,7 +367,7 @@ function draw(line) {
     return page(wave(), caption('Squire', text), box('stack', ...(!all.length ? [button('Add a verse', 'main wide', () => app.go('add'))] : [
       ready.length && button('Start today’s verses', 'main wide', () => start('Today’s verses', ready)),
       box('two', button('A playlist', ready.length ? '' : 'main', choose('lists')), button('One verse', ready.length ? '' : 'main', choose('verses'))), box('two', all.length > 2 && button('Quick quiz', '', startQuick), button('My progress', '', () => { const t = report(); draw(t); say(t); }))].filter(Boolean)),
-      all.length ? el('p', ai.note() || ai.voiceNote() || 'Squire talks out loud and uses your microphone, with internet.', 'hint center') : ''));
+      all.length ? el('p', ai.note() || ai.voiceNote() || ai.earNote() || 'Squire talks out loud and uses your microphone, with internet.', 'hint center') : ''));
   }
   const past = box('past', ...session.past.slice(-2).map(([who, text]) => el('p', `${who}: ${text}`, who === 'You' ? 'mine' : '')));
   if (state === 'problem') return page(past, wave(), caption('Squire', session.problem), box('stack', button('Try again', 'main wide', () => session.then()), button('Practice without Squire', 'wide', () => { const left = session.list.slice(session.at).map(find).filter(Boolean); finish(); app.begin(left); })));
@@ -377,8 +382,8 @@ function draw(line) {
     const orb = button('', 'orb mic', () => { session.loud = ''; recite(true); }); orb.innerHTML = MIC; orb.ariaLabel = 'Start listening';
     return page(past, orb, caption('Your turn', q ? q.title : v.data.ref, box('stack', quote, session.clue && el('p', session.clue, q || session.hints < 3 ? 'clue' : 'verse letters'), el('p', 'Tap the circle when you’re ready to talk.', 'sub'))), box('two', hintsOn() && button('Hint', '', () => hint('')), button('Skip', '', () => { you('Skip.'); next(); })));
   }
-  if (state === 'listen' && q) return page(past, mic(), caption('Listening', q.title, box('stack', quote, session.clue && el('p', session.clue, 'clue'))), box('two', hintsOn() && button('Hint', '', () => hint()), button('Done', 'main', e => { e.currentTarget.disabled = true; grade(); })));
-  if (state === 'listen') return page(past, mic(), caption('Listening', v.data.ref, session.clue ? el('p', session.clue, session.hints === 3 ? 'verse letters' : 'clue') : el('p', 'Your words stay hidden until you finish.', 'sub')), box('two', hintsOn() && button('Hint', '', () => hint()), button('Done', 'main', e => { e.currentTarget.disabled = true; grade(); })));
+  if (state === 'listen' && q) return page(past, mic(), caption(hears(), q.title, box('stack', quote, session.clue && el('p', session.clue, 'clue'))), box('two', hintsOn() && button('Hint', '', () => hint()), button('Done', 'main', e => { e.currentTarget.disabled = true; grade(); })));
+  if (state === 'listen') return page(past, mic(), caption(hears(), v.data.ref, session.clue ? el('p', session.clue, session.hints === 3 ? 'verse letters' : 'clue') : el('p', 'Your words stay hidden until you finish.', 'sub')), box('two', hintsOn() && button('Hint', '', () => hint()), button('Done', 'main', e => { e.currentTarget.disabled = true; grade(); })));
   if (state === 'answer') return page(...answered(v));
   const { r, said, first, mayCount } = session.result, text = el('p', '', 'verse'), again = () => { retry(); hushAll(); recite(true); };
   for (const p of r.pieces) text.append(p.kind === 'ok' ? p.show : el('span', p.kind === 'extra' ? p.said : p.show, p.kind === 'extra' ? 's-extra' : 's-missed'), ' ');
