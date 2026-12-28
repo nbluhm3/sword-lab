@@ -213,9 +213,11 @@ try { setTheme(localStorage.getItem('swordlab-theme')); } catch (e) {}
       <h3>Squire</h3>
       <label for="squirevoice">Voice</label><select id="squirevoice"></select>
       <p class="hint" id="novoices" hidden>This device only offers one voice.</p>
+      <p class="hint" id="voiceinfo" hidden>The OpenAI voices are made by AI, not recorded by people. They need your Lab code, and each new line uses a little of your OpenAI credit. This device’s voice takes over if they can’t be reached.</p>
       <p class="grouptitle" id="speedtitle">Speaking speed</p>
       <div class="row" id="squirespeed" role="group" aria-labelledby="speedtitle"></div>
       <button id="squiretest" type="button">Hear Squire</button>
+      <p class="hint" id="voicestate" role="status"></p>
       <p class="grouptitle" id="lengthtitle">Session length</p>
       <div class="row" id="squirelength" role="group" aria-labelledby="lengthtitle"></div>
       <p class="hint">When time is up, you finish the verse you’re on first. Pauses don’t count.</p>
@@ -231,16 +233,8 @@ try { setTheme(localStorage.getItem('swordlab-theme')); } catch (e) {}
       <p class="hint">The code you made up when you set up the AI. It’s saved on this device only.</p>
       <button id="aicheck" type="button">Check the AI</button>
       <p class="hint" id="aistate" role="status"></p>
-      <p class="grouptitle">Voice test</p>
-      <p class="hint">Hear a Gemini voice and see how long it takes. Squire doesn’t use these yet.</p>
-      <label for="testvoice">Gemini voice</label>
-      <select id="testvoice"><option value="Achird">Achird, friendly</option><option value="Sulafat">Sulafat, warm</option><option value="Vindemiatrix">Vindemiatrix, gentle</option><option value="Callirrhoe">Callirrhoe, easy-going</option><option value="Puck">Puck, upbeat</option><option value="Iapetus">Iapetus, clear</option></select>
-      <p class="grouptitle" id="modeltitle">Gemini model</p>
-      <div class="row" id="testmodel" role="group" aria-labelledby="modeltitle"></div>
-      <button id="testplay" type="button">Play a test line</button>
-      <p class="hint" id="teststate" role="status"></p>
-      <ul class="hint" id="testlog"></ul>
-      <p class="hint">When this is on, the verse you’re practicing, its themes, how it went and what you said go to Google’s Gemini. On its free plan, Google may use them to improve its products, and people may read them. Your notes and names are never sent. The app still decides what was right.</p>
+      <p class="hint">When AI words the reactions and hints, the verse you’re practicing, its themes, how it went and what you said go to Google’s Gemini. On its free plan, Google may use them to improve its products, and people may read them. Your notes and names are never sent. The app still decides what was right.</p>
+      <p class="hint">If you choose an OpenAI voice, everything Squire says out loud goes to OpenAI, including references, parts of verses in questions and hints, and your progress summary. OpenAI says it doesn’t train on this and keeps it for up to 30 days. Spoken lines are also saved on this device.</p>
     </section>
     <section class="needs-cloud">
       <h3>Phone and computer syncing</h3>

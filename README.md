@@ -43,7 +43,7 @@ A backup file holds your verses and notes. Don't upload it to GitHub.
 
 - **Translations.** Type any label you like, such as NKJV or The Message.
 - **Not in Lab.** Syncing, the Us tab and the daily reminder need a Supabase project, so they are hidden. Their code is still here. To try something with them, use a separate Supabase project for Lab and fill in `config.js`. Never use the real Sword project.
-- **Squire's AI.** It's off until you set it up. The steps are in `SETUP.md`, in the `supabase` folder. It only words the reactions and hints, and the app still grades. The verse and what you said go to Google when it's on.
+- **Squire's AI.** It's off until you set it up. The steps are in `SETUP.md`, in the `supabase` folder. It only words the reactions and hints, and the app still grades. The verse and what you said go to Google when it's on. Squire can also use an OpenAI voice, chosen in **Settings**. Then the lines Squire says go to OpenAI, and each new one uses a little paid credit.
 - **Nothing is backed up for you.** Lab's verses exist on one device only. Now and then, press **Download a backup** in Settings.
 - **Voice.** With Out loud and Squire, Chrome usually sends your voice to Google to turn it into text.
 - **Themes.** To change which themes are suggested, edit the word lists in `themes.js`.

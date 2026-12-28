@@ -276,5 +276,3 @@ ol { padding-left: 24px; margin: 6px 0 10px; }
 #toast button { color: var(--accent); min-height: 40px; }
 @media (prefers-reduced-motion: reduce) { .orb i { animation: none; } .inner { transition: none; } .mic.on { animation: none; box-shadow: 0 0 0 8px var(--accent-soft); } }
 body:has(dialog[open]) { overflow: hidden; }
-#testlog { list-style: none; margin: 0; padding: 0; }
-#testlog:empty { display: none; }

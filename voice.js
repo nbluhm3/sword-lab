@@ -6,10 +6,16 @@ let current;   // the listening in progress, if any
 
 let speaking = 0;   // each new sentence, or hush(), makes older ones stop
 // voice: which one to use, by its ID. rate: how fast, where .95 is normal
-export async function say(text, { voice = '', rate = .95 } = {}) {
+// sound(text): may give back a recording of the line to play instead. begun(kind): called when the sound starts, with recording or device
+export async function say(text, { voice = '', rate = .95, sound, begun } = {}) {
   const me = ++speaking;
+  window.speechSynthesis?.cancel(); player?.pause();
+  if (sound) {
+    const file = await sound(text).catch(() => null); if (me !== speaking) return;
+    if (file && await play(file, rate / .95, () => begun?.('recording')) || me !== speaking) return;
+  }
   if (!window.speechSynthesis) return;
-  speechSynthesis.cancel();
+  begun?.('device');
   // Long passages are spoken in short pieces, because some browsers go quiet partway through
   for (const part of text.match(/[^.;:!?]+[.;:!?”"’']*\s*/g) || [text]) {
     if (me !== speaking) return;
@@ -23,7 +29,16 @@ export async function say(text, { voice = '', rate = .95 } = {}) {
     });
   }
 }
-export function hush() { speaking++; window.speechSynthesis?.cancel(); current?.cancel(); }
+let player;   // the recording being played, if any
+/* Plays a recording to its end, or until hush(). Says false if this device couldn't play it */
+async function play(file, speed, begun) {
+  const url = URL.createObjectURL(file), a = player = new Audio(url); a.defaultPlaybackRate = a.playbackRate = speed;
+  let timer; const over = new Promise(done => { a.onended = a.onerror = a.onpause = done; });
+  try { await a.play(); begun(); timer = setTimeout(() => a.pause(), 5000 + (a.duration || 60) * 1000 / speed); await over; return true; }
+  catch { return false; }
+  finally { clearTimeout(timer); if (player === a) player = null; URL.revokeObjectURL(url); }
+}
+export function hush() { speaking++; window.speechSynthesis?.cancel(); player?.pause(); current?.cancel(); }
 
 // The English voices on this device. Some browsers need a moment before they list any
 export const voices = () => (window.speechSynthesis?.getVoices() || []).filter(v => /^en\b/i.test(v.lang.replace('_', '-')));

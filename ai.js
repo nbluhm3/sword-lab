@@ -19,7 +19,7 @@ const NOTES = {
 };
 /* A short note when the AI isn't helping, or '' */
 export const note = () => available && wanted() && code() && Date.now() < restUntil ? NOTES[why] : '';
-export function wake() { restUntil = 0; why = ''; slow = 0; }
+export function wake() { restUntil = voiceRest = 0; why = voiceWhy = ''; slow = voiceSlow = 0; }
 
 async function send(what, wait, sound) {
   const stop = AbortSignal.timeout(wait);
@@ -52,11 +52,47 @@ export async function check() {
   try { await send({ kind: 'check' }, 12000); return ''; } catch (e) { return e.code === 'slow' ? NOTES.busy : NOTES[e.code]; }
 }
 
-/* The voice test in Settings. Gives back a sound, or throws a message to show. Trouble here doesn't stop Squire's words */
-export async function speech(text, voice, model) {
-  try { return await send({ kind: 'say', text, voice, model }, 30000, true); }
-  catch (e) { throw new Error(e.reply === 'bad' ? 'The relay in Supabase doesn’t know about voices yet. Send it again with: supabase functions deploy squire' : e.code === 'limit' ? 'The free limit was reached. Try again later, or look at your limits in Google AI Studio.' : e.code === 'slow' || e.code === 'busy' ? 'Gemini didn’t answer this time. Try again in a minute.' : NOTES[e.code]); }
+/* ---------- Squire's voice ----------
+   OpenAI speaks the line, and a copy is kept on this device so a repeated line plays at once and costs nothing.
+   Trouble here never stops the AI's words, and Squire uses this device's own voice instead */
+export const VOICES = ['marin', 'cedar', 'coral', 'sage', 'ash', 'ballad', 'verse', 'alloy', 'echo', 'shimmer'];   // the first two are the ones OpenAI recommends
+export const voiceName = value => { const v = memory('aivoice', value) || ''; return available && VOICES.includes(v) ? v : ''; };
+const KEPT = 120, DEVICE = ' Squire is using this device’s voice.', VOICE_NOTES = {
+  paused: 'The AI voice can’t be reached. The Supabase project may be paused.' + DEVICE, limit: 'The AI voice has reached today’s limit.' + DEVICE, busy: 'The AI voice is slow right now.' + DEVICE,
+  code: 'The AI voice needs your Lab code. Check it in Settings.' + DEVICE, setup: 'The AI voice isn’t fully set up yet. The steps are in SETUP.md.' + DEVICE,
+  bad: 'The relay in Supabase doesn’t know this voice yet. Send it again with: supabase functions deploy squire', voicekey: 'OpenAI didn’t accept the key, or there isn’t one yet. Check the OPENAI_API_KEY secret in Supabase.' + DEVICE,
+  credit: 'OpenAI says your credits ran out or your spending limit was reached.' + DEVICE, differs: 'OpenAI didn’t say that line exactly.' + DEVICE
+};
+let voiceRest = 0, voiceWhy = '', voiceSlow = 0; const coming = new Map(), wrong = new Set();
+export const voiceNote = () => voiceName() ? !code() ? VOICE_NOTES.code : Date.now() < voiceRest ? VOICE_NOTES[voiceWhy] : '' : '';
+const shelf = () => caches.open('swordlab-voice');
+async function make(text, name, at) {
+  try {
+    const c = await shelf().catch(() => null), saved = await c?.match(at);
+    if (saved) { const b = await saved.blob(); await c.delete(at); c.put(at, new Response(b)).catch(() => {}); return b; }   // moves to the end, so the least used go first
+    if (!code() || Date.now() < voiceRest || text.length > 600) return null;
+    const b = await send({ kind: 'say', text, voice: name }, 28000, true); if (!b.size) return null;
+    if (c) (async () => { await c.put(at, new Response(b)); const all = await c.keys(); for (const old of all.slice(0, Math.max(0, all.length - KEPT))) await c.delete(old); })().catch(() => {});
+    return b;
+  } catch (e) {
+    const what = VOICE_NOTES[e.reply] ? e.reply : e.code === 'slow' ? 'busy' : e.code || 'busy';
+    if (what === 'differs') { wrong.add(at); return null; }   // only this line
+    voiceWhy = what; voiceRest = Date.now() + REST; return null;
+  }
 }
+/* Gives back the sound of a line, or null if this device's voice should say it. A slow one is still kept for next time */
+export async function sound(text, patience = 5000) {
+  const name = voiceName(); if (!name) return null;
+  const at = `${location.origin}/voice/${name}/${encodeURIComponent(text)}`; if (wrong.has(at)) return null;
+  if (!coming.has(at)) coming.set(at, make(text, name, at).finally(() => coming.delete(at)));
+  let timer; const late = Symbol(), got = await Promise.race([coming.get(at), new Promise(r => timer = setTimeout(() => r(late), patience))]); clearTimeout(timer);
+  if (got !== late) { if (got) voiceSlow = 0; return got; }
+  if (++voiceSlow > 2) { voiceSlow = 0; voiceWhy = 'busy'; voiceRest = Date.now() + REST; }
+  return null;
+}
+/* Gets a line ready before it's needed */
+export const prepare = text => { sound(text, 30000).catch(() => {}); };
+export const forgetWrong = () => wrong.clear();
 
 /* ---------- Making sure the AI keeps to the facts ---------- */
 export const tidyLine = s => s.replace(/[*_#`]+/g, '').replace(/\p{Extended_Pictographic}|\uFE0F/gu, '').replace(/\s+/g, ' ').trim();
