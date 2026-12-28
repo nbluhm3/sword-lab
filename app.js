@@ -414,8 +414,13 @@ async function record(id, before, good) {
   await patch(v, after);
   return !known(before) && known(after);
 }
+/* Remembers how this device mishears words in one verse. They show on the verse's page, where you can remove them */
+async function learn(id, list) {
+  const v = verses.find(v => v.id === id), known = v?.data.also || [], fresh = list.filter(a => !known.some(k => k.want === a.want && k.heard === a.heard));
+  if (v && fresh.length) await patch(v, { also: [...known, ...fresh].slice(-30) });
+}
 const everyList = () => [...lists.map(ownList), ...us().lists.map(l => ({ name: l.name, verses: l.verses.map(mineFor).filter(Boolean) })), ...THEMES.map(themeList)];
-setupSquire({ el, box, button, choices, plural, go, memory, begin, when, record, playlists: everyList, trouble: e => trouble(e), verses: () => verses, ready: () => verses.filter(v => due(v.data)).sort((a, b) => (a.data.due || 0) - (b.data.due || 0)) });
+setupSquire({ el, box, button, choices, plural, go, memory, begin, when, record, learn, playlists: everyList, trouble: e => trouble(e), verses: () => verses, ready: () => verses.filter(v => due(v.data)).sort((a, b) => (a.data.due || 0) - (b.data.due || 0)) });
 showTab(tabNow());
 
 /* ---------- One verse ---------- */

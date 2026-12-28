@@ -10,6 +10,10 @@ const SOUNDS = `there their theyre|to too two|for four|fourth forth|one won|son 
   |thee the|thou though|thy thigh|yea yay yeah ye ya|unto onto|hath has|doth does|shalt shall|wilt will`.split('|').map(g => g.trim().split(/\s+/));
 const SOUND = new Map(SOUNDS.flatMap(g => g.map(w => [w, g[0]])));
 const sound = k => SOUND.get(k) || k;
+/* Little words that blur together when you say a whole verse. They count as the same only out loud, in a phrase of four words or more.
+   Words people really do mix up, like "in" and "on" or "a" and "the", are left out on purpose */
+const BLURS = 'and in an|then than|our are|his is|has as'.split('|').map(g => g.split(' '));
+const blur = (a, b) => BLURS.some(g => g.includes(a) && g.includes(b));
 
 /* Names a phone often misspells. A near miss is accepted, unless it's a different name on this list */
 const NAMES = new Set(`aaron abraham abram absalom ahaz alexandria amalek ammon ananias antioch apollos aquila artaxerxes asaph asher assyria babylon balaam barabbas barnabas bartholomew bathsheba belshazzar benjamin bethany bethel bethlehem bethsaida boaz caesar caesarea caiaphas caleb canaan capernaum cephas chaldeans colossae colossians corinth corinthians cornelius cyrus damascus daniel david deborah deuteronomy ecclesiastes egypt elijah elisha elizabeth elkanah ephesians ephesus ephraim ephrathah esther euphrates ezekiel felix festus gabriel galatia galatians galilee gentile gentiles gethsemane gideon golgotha goliath gomorrah habakkuk hagar haggai hannah hebrew hebrews hebron herod hezekiah hosea immanuel isaac isaiah ishmael israel israelites issachar jacob jairus james jehoshaphat jeremiah jericho jeroboam jerusalem jesse jesus jethro jezebel joanna jonah jonathan jordan joseph joshua josiah judah judas judea laban lazarus leah lebanon levite levites lydia macedonia malachi manasseh martha matthew melchizedek mephibosheth meshach messiah micah michael midian miriam moab mordecai moses naaman naomi naphtali nathan nazareth nebuchadnezzar nehemiah nicodemus nineveh obadiah onesimus passover pentecost pharaoh pharisee pharisees philemon philip philippi philippians philistine philistines pilate priscilla rachel rahab rebekah rehoboam reuben roman romans sabbath sadducees samaria samaritan samson samuel sarah shadrach sheba shechem silas simeon simon sinai sodom solomon stephen thaddaeus thessalonica thessalonians thomas timothy titus tychicus uriah uzziah zacchaeus zebedee zebulun zechariah zedekiah zephaniah zerubbabel`.split(' '));
@@ -58,16 +62,16 @@ function read(text, aloud = false, other = '') {
 }
 
 /* ---------- Lining up the two ---------- */
-function sameWord(aloud, also) {
+function sameWord(aloud, also, phrase) {
   const pairs = new Set(aloud ? also.map(a => a.want + '=' + a.heard) : []);
   return (want, got, joined) => {   // joined: two heard words run together, like "for ever"
     const g = joined ? got.key + joined.key : got.key, wants = [want.key, ...want.alt], gots = joined ? [g] : [g, ...got.alt];
     if (wants.some(w => gots.includes(w))) return true;
-    return aloud && (wants.some(w => gots.some(x => sound(w) === sound(x))) || pairs.has(want.key + '=' + g) || nameLike(want.key, g));
+    return aloud && (wants.some(w => gots.some(x => sound(w) === sound(x))) || pairs.has(want.key + '=' + g) || phrase && !joined && blur(want.key, g) || nameLike(want.key, g));
   };
 }
 function line(want, got, aloud, also) {
-  const same = sameWord(aloud, also), d = Array.from({ length: want.length + 1 }, (_, i) => [i]), how = want.map(() => []);
+  const same = sameWord(aloud, also, want.length > 3), d = Array.from({ length: want.length + 1 }, (_, i) => [i]), how = want.map(() => []);
   how.unshift(got.map(() => 'extra')); how[0].unshift('');
   for (let j = 0; j <= got.length; j++) { d[0][j] = j; if (j) how[0][j] = 'extra'; }
   for (let i = 1; i <= want.length; i++) {
@@ -140,6 +144,8 @@ export function place(verse, answer, options = {}) {
   for (let i = 1; i <= want.length; i++) if (d[i][got.length] < d[best][got.length]) best = i;
   return { at: best, total: want.length, next: want.slice(best).map(w => w.show).filter(Boolean).slice(0, 3).join(' '), got: got.length };
 }
+/* Close enough in sound that the phone could have misheard it, like "wept" and "slept" */
+export const mayMishear = (want, heard) => distance(want, heard) <= Math.floor(Math.max(want.length, heard.length) / 2);
 export const soundsLike = (a, b) => check(a, b, { aloud: true }).perfect;
 
 // Did they name this place in the Bible? Understands "John 3:16", "John 316" and "first John chapter four verse eight".

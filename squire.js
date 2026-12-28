@@ -1,6 +1,6 @@
 // Squire, the voice companion. It speaks, listens, takes turns and understands short commands.
 // Results count the same way as the Out loud mode. The code decides what was right. The AI may only word the reactions and hints, and the lines here are used without it.
-import { check, place } from './match.js';
+import { check, place, mayMishear } from './match.js';
 import { spoken, firstLetters } from './words.js';
 import { themesOf } from './themes.js';
 import { makeQuiz, judge, andList } from './questions.js';
@@ -277,12 +277,15 @@ async function grade() {
   const words = ai.on() ? await wording(() => ai.reaction({ ref: v.data.ref, text: v.data.text, themes: themesOf(v.data), perfect: r.perfect, right: r.right, total: r.total, slips, missed, extra, said, first, helped: session.helped, memorized: !!memorized, tricky: tricky || '' }), 'result', built) : built;
   if (words !== null) speak(words, choose, 'result');
 }
-/* It misheard you. The try is saved again as a good one, from where the verse was before */
+/* It misheard you. The try is saved again as a good one, from where the verse was before.
+   One or two words that sound close are remembered for this verse, so the same mix-up is accepted next time */
 async function countIt() {
   if (!session.result.mayCount) return next();
   if (session.q) { session.result.mayCount = false; session.knew++; return next(); }
-  const me = turn, log = session.first.log; session.result.mayCount = false; session.first.good = true; session.right++;
-  log.memorized = await app.record(verse().id, session.first.data, true); log.good = true; log.note = log.memorized ? 'Memorized now' : 'Counted as right';
+  const me = turn, log = session.first.log, id = verse().id, slips = session.result.r.pieces.filter(p => p.kind !== 'ok'); session.result.mayCount = false;
+  session.first.good = true; session.right++;
+  log.memorized = await app.record(id, session.first.data, true); log.good = true; log.note = log.memorized ? 'Memorized now' : 'Counted as right';
+  if (slips.length < 3) await app.learn(id, slips.map(p => p.misheard).filter(m => m && mayMishear(m.want, m.heard)));
   if (me === turn && session) next();
 }
 function retry() { you('Let me try again.'); session.before = session.clue = ''; session.nudged = false; }
