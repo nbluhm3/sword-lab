@@ -1,0 +1,50 @@
+# Sword Lab
+
+A copy of Sword for trying new ideas. It is purple, its icon says LAB, and it can't reach the real app or its data. You add every verse yourself, and everything stays on the device you add it on.
+
+## Two folders, two apps
+
+| | Sword | Sword Lab |
+|---|---|---|
+| Folder | `Sword App` | `Sword Lab` |
+| Git branch | `main` | `playground` |
+| On this computer | http://localhost:8791 | http://localhost:8793 |
+| Color | Blue | Purple |
+
+To switch, open the other folder. Each folder always holds its own version, so there is nothing to change back.
+
+**Never merge `playground` into `main`.** This branch removes things the real app needs. When you like an experiment, copy only that feature into the `Sword App` folder.
+
+## Open it on this computer
+
+Double-click **Start Sword Lab** in the `Sword Lab` folder. A black window opens, then your browser. Close the black window to stop.
+
+## Put it on your phones
+
+Once:
+
+1. At https://github.com/new, make a repository called exactly `sword-lab`. Choose **Public**, leave everything else empty, and press **Create repository**. Your verses are not in it.
+2. In the `Sword Lab` folder, double-click **Upload Sword Lab**. Sign in to GitHub if it asks.
+3. In the `sword-lab` repository, open **Settings**, then **Pages**. Under **Branch** choose `main`, then **Save**.
+4. After a few minutes, open https://nbluhm3.github.io/sword-lab/ in Chrome on your phone. In the three-dot menu, choose **Add to Home screen** or **Install app**.
+
+After any change, double-click **Upload Sword Lab** again. A minute or two later, close Lab on your phone and open it again.
+
+## Bring in your verses
+
+1. In Sword, open **Settings** and press **Download a backup**.
+2. In Sword Lab, open **Settings** and press **Load a backup**, then choose that file. On a new Lab, the Today tab has a button for this too.
+
+Verses you typed in Sword arrive with their words, notes, themes and progress. For verses Sword found online, only the reference comes over. They wait at the top of **Add** until you type or paste the words, and they start as new. If one was in a playlist, add it to that playlist again. Shared playlists aren't in backups.
+
+A backup file holds your verses and notes. Don't upload it to GitHub.
+
+## Good to know
+
+- **Translations.** Type any label you like, such as NKJV or The Message.
+- **Not in Lab.** Syncing, the Us tab and the daily reminder need a Supabase project, so they are hidden. Their code is still here. To try something with them, use a separate Supabase project for Lab and fill in `config.js`. Never use the real Sword project.
+- **Squire's AI.** It's off until you set it up. The steps are in `SETUP.md`, in the `supabase` folder. It only words the reactions and hints, and the app still grades. The verse and what you said go to Google when it's on.
+- **Nothing is backed up for you.** Lab's verses exist on one device only. Now and then, press **Download a backup** in Settings.
+- **Voice.** With Out loud and Squire, Chrome usually sends your voice to Google to turn it into text.
+- **Themes.** To change which themes are suggested, edit the word lists in `themes.js`.
+- **Tests.** `python test/server.py pretend` runs Lab at http://localhost:8794 with a pretend Supabase, for testing only.
