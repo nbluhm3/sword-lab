@@ -1,6 +1,6 @@
-// Squire, the voice companion. It speaks, listens, takes turns and understands short commands.
+// Squire, the voice companion. It's a conversation: Squire speaks first, listens, and keeps a round moving. The circle is the only control.
 // Results count the same way as the Out loud mode. The code decides what was right. The AI may only word the reactions and hints, and the lines here are used without it.
-import { check, place, mayMishear } from './match.js';
+import { check, place, endRef, phrases, mayMishear } from './match.js';
 import { spoken, firstLetters } from './words.js';
 import { themesOf } from './themes.js';
 import { makeQuiz, judge, andList } from './questions.js';
@@ -8,21 +8,22 @@ import { dayName, known } from './progress.js';
 import * as voice from './voice.js';
 import * as ai from './ai.js';
 import { openBestEar } from './listen.js';
+import { understand, wise } from './wishes.js';
 import { canTalk, openEar, command, whileReciting, withoutEcho, echoed, interrupts } from './talk.js';
 
-const MIC = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.500 6.500 0 0 0 13 0M12 18v3"/></svg>';
-// How long a silence ends your turn. Reciting gets much longer, because remembering takes time
-const PAUSE = { command: 700, complete: 1300, talking: 2000, answering: 4000, reciting: 10000, silent: 25000 };
-let app, session = null, recap = null, picking = '', onScreen = false, turn = 0, ear, timer, lock;   // turn: changes whenever Squire moves on, so older steps stop
+const MIC = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg>';
+// How long a silence ends your turn, in thousandths of a second. Reciting gets much longer, because remembering takes time
+const PAUSE = { command: 700, complete: 1000, reference: 2300, talking: 2000, answering: 4000, reciting: 10000, silent: 25000, greeting: 8000, result: 12000, gap: 2000 };
+let app, session = null, chat = null, recap = null, held = null, loaded = false, onScreen = false, turn = 0, ear, timer, lock, orb;   // held: a session you left partway. turn: changes whenever Squire moves on, so older steps stop
 const $ = id => document.getElementById(id);
 // The choices in Settings. They stay on this device, because each phone has its own voices
 export const interrupting = () => app.memory('interrupt') !== 'no';
-const autoListen = () => app.memory('autolisten') !== 'no', hintsOn = () => app.memory('hints') !== 'no', minutes = () => +app.memory('squirelength') || 0;
+const startsTalking = () => app.memory('squirestart') !== 'no', autoListen = () => app.memory('autolisten') !== 'no', hintsOn = () => app.memory('hints') !== 'no', minutes = () => +app.memory('squirelength') || 0;
 const how = () => ({ voice: app.memory('squirevoice') || '', rate: { slow: .75, fast: 1.2 }[app.memory('squirespeed')] || .95 });
 const say = (text, begun) => voice.say(text, { ...how(), sound: ai.voiceName() ? ai.sound : null, begun });
 function setupChoices() {
   const tick = (id, key, on) => { const c = $(id); c.checked = on(); c.onchange = () => { app.memory(key, c.checked ? 'yes' : 'no'); $('interrupt').disabled = !autoListen(); }; };
-  tick('interrupt', 'interrupt', interrupting); tick('autolisten', 'autolisten', autoListen); tick('allowhints', 'hints', hintsOn); $('interrupt').disabled = !autoListen();
+  tick('squirestart', 'squirestart', startsTalking); tick('interrupt', 'interrupt', interrupting); tick('autolisten', 'autolisten', autoListen); tick('allowhints', 'hints', hintsOn); $('interrupt').disabled = !autoListen();
   app.choices($('squirespeed'), [['slow', 'Slower'], ['', 'Normal'], ['fast', 'Faster']], ['slow', 'fast'].find(s => s === app.memory('squirespeed')) || '', s => app.memory('squirespeed', s));
   app.choices($('squirelength'), [['5', '5 min'], ['10', '10 min'], ['15', '15 min'], ['', 'Until I stop']], ['5', '10', '15'].find(s => s === app.memory('squirelength')) || '', s => app.memory('squirelength', s));
   const pick = $('squirevoice'), fill = () => {
@@ -52,32 +53,40 @@ function setupChoices() {
 }
 
 export function setupSquire(tools) {
-  app = tools; draw();
-  $('squireend').onclick = () => finish('We can pick this up any time.');
-  setupChoices();
-  // Never keeps listening behind another screen
-  document.addEventListener('visibilitychange', () => { if (document.hidden) rest(); });
+  app = tools; draw(); setupChoices();
+  // Never keeps listening behind another screen, or while the phone is locked. After that it waits for a tap
+  document.addEventListener('visibilitychange', () => { if (document.hidden) session ? rest() : chat && !['paused', 'problem'].includes(chat.state) && pauseChat('', true); });
 }
 export function squireShown(on) {
   if (on === onScreen) return;
-  onScreen = on; picking = ''; recap = null; if (!app) return;
-  if (!on && !session) voice.hush();
-  on ? draw() : rest();
+  onScreen = on; if (!app) return;
+  if (on) return arrive();
+  if (session) { rest(); clock(false); held = session; }   // so you can pick up where you left off
+  hushAll(); awake(false); session = chat = recap = null; draw();
+}
+/* Squire speaks first, unless that's turned off. A moment's wait lets "Practice with Squire" go straight to the verse */
+function arrive() {
+  recap = null; chat = fresh(); draw();
+  if (!canTalk || !loaded || !startsTalking()) return;
+  hushAll(); const me = turn; timer = setTimeout(() => { if (me === turn) greet(); }, 60);
 }
 /* Your verses changed. Carry on, unless the current one is gone */
 export function squireVerses() {
-  if (!session) return picking ? undefined : draw();   // don't interrupt a search
+  if (!loaded) { loaded = true; if (ai.voiceName() && startsTalking()) ai.prepare(sayable(hello().line, [])); if (onScreen) return session ? undefined : arrive(); }
+  if (!session) return draw();
   if (verse()) return;
   session.q = null; session.list = session.list.filter(find);
-  if (session.at >= session.list.length) return finish('That’s everything for now.');
+  if (session.at >= session.list.length) return finish('end');
   onScreen && !document.hidden && session.state !== 'rest' ? ask() : (session.then = ask, session.state = 'rest', draw());
 }
 const find = id => app.verses().find(v => v.id === id);
 const verse = () => find(session.q ? session.q.id : session.list[session.at]);   // q: the quick question being asked, if any
 const showing = () => session?.state === 'result' || session?.state === 'answer';
+const inRound = () => session.list.length > 1;   // several verses: Squire keeps things moving by itself
 /* References the way they're said out loud */
 const sayable = (line, refs) => [...new Set(refs)].filter(Boolean).sort((a, b) => b.length - a.length).reduce((t, r) => t.replaceAll(r, spoken(r)), line);
 const opts = v => ({ aloud: true, ref: v.data.ref, also: v.data.also || [] });
+const join = parts => parts.filter(Boolean).join(' ');
 
 /* ---------- Taking turns ---------- */
 function hushAll() { turn++; if (session) session.thinking = false; clearTimeout(timer); ear?.close(); ear = null; voice.hush(); }
@@ -85,30 +94,40 @@ function awake(on) {   // keeps the screen on while you talk together
   if (!on) { lock?.then(l => l?.release()).catch(() => {}); lock = null; }
   else lock ||= navigator.wakeLock?.request('screen').catch(() => null);
 }
-const keepLine = () => { if (session.line) session.past.push(['Squire', session.line]); session.line = ''; };
-const you = text => { keepLine(); session.past.push(['You', text]); };
 function to(state) { session.state = state; clock(!['rest', 'problem', 'ready'].includes(state)); draw(); scrollTo(0, 0); }
 /* Counts only the time you're really practicing, for the session length */
 function clock(on) { if (!on) session.held ||= Date.now(); else if (session.held) { session.began += Date.now() - session.held; session.held = 0; } }
 const timeUp = () => { const m = minutes(); return m > 0 && (session.held || Date.now()) - session.began >= m * 6e4; };
 
+/* Says the parts in order. If the OpenAI voice can't do one, this device's voice says that and the rest. false: the phone won't play sound yet */
+async function sayAll(parts, wanted, begun) {
+  if (!ai.voiceName()) return say(join(parts), begun);
+  parts.slice(1).forEach(ai.prepare); let kind = '';
+  for (let i = 0; i < parts.length && wanted(); i++) {
+    if (kind === 'device') return voice.say(join(parts.slice(i)), how());
+    if (await say(parts[i], k => { kind = k; begun?.(); }) === false) return false;
+  }
+}
 /* Says one line, then calls after(). The microphone may already be open so you can talk over it.
-   Not with an OpenAI voice: on a phone, the microphone can pause the sound, or hear Squire and take it for you */
+   Not with an OpenAI voice: on a phone, the microphone can pause the sound, or hear Squire and take it for you.
+   A list of parts is said one after another, so an OpenAI voice can start on the first while the others get ready */
 async function speak(line, after, state = 'talk') {
-  hushAll(); keepLine(); awake(true);
-  const me = turn, loud = session.loud = sayable(line, [verse()?.data.ref, ...(session.q?.refs || [])]); let began = Date.now();
-  session.line = line; session.after = after; session.speaking = true; to(state);
+  hushAll(); awake(true);
+  const parts = [line].flat().filter(Boolean), aloud = t => sayable(t, [verse()?.data.ref, ...(session.q?.refs || [])]);
+  const me = turn, loud = session.loud = aloud(join(parts)); let began = Date.now();
+  session.line = join(parts); session.after = after; session.speaking = true; to(state);
   if (autoListen() && interrupting() && !session.oneAtATime && !ai.voiceName() && !ai.hearing()) ear = openEar({ onText: t => { if (me === turn && session.speaking && interrupts(t, loud)) cutIn(); else if (me === turn && !session.speaking) session.onText?.(t); }, onTrouble: code => { if (me !== turn) return; ear = null; if (!session.speaking) session.onTrouble?.(code); } });
   const withEar = !!ear; if (autoListen() && ai.hearing()) ai.earPass().catch(() => {});   // so listening can start right away
-  await say(loud, () => began = Date.now());
+  const went = await sayAll(parts.map(aloud), () => me === turn && session.speaking, () => began = Date.now());
   if (me !== turn || !session.speaking) return;
+  if (went === false) { session.speaking = false; return rest(BLOCKED, () => speak(line, after, state)); }
   // If the open microphone seems to choke the voice, take strict turns for the rest of this session
   if (withEar && Date.now() - began > 4000 + loud.length * 150 * .95 / how().rate) session.oneAtATime = true;
   session.speaking = false; after();
 }
 /* Shows where things stand while the AI finds its words. Falls back to the built-in line, and gives null if you moved on */
 async function wording(asking, state, built) {
-  hushAll(); keepLine(); const me = turn; session.thinking = true; to(state);
+  hushAll(); const me = turn; session.thinking = true; to(state);
   const line = await asking();
   if (me !== turn || !session) return null;
   session.thinking = false; return line || built;
@@ -128,48 +147,56 @@ function listen(onText, onQuiet, wait) {
   ear = openBestEar({ onText: t => { if (me === turn) session?.onText(t); }, onTrouble: code => { if (me === turn) { ear = null; trouble(code); } }, onSwitch: () => { if (me === turn) draw(); } });
   hear('');
 }
-function trouble(code) { hushAll(); awake(false); session.problem = code === 'stopped' ? 'Listening keeps stopping on this device.' : app.trouble({ message: code }); session.then = resume; to('problem'); }
-function resume() { session.problem = ''; session.heardYou ? recite(true) : session.q ? pose() : ask(); }
-/* Stops talking and listening, and waits for a tap */
-function rest(line) {
-  if (!session || session.state === 'rest' || session.state === 'problem') return;
-  if (showing()) return quiet();
-  hushAll(); awake(false); session.line = ''; session.why = line || 'Paused. Ready when you are.'; session.then = resume; to('rest');
+const problem = code => code === 'stopped' ? 'Listening keeps stopping on this device.' : app.trouble({ message: code });
+function trouble(code) { hushAll(); awake(false); session.problem = problem(code); session.then = resume; to('problem'); }
+/* back: you left and came back, so Squire says where you are */
+function resume(back) {
+  session.problem = session.why = ''; awake(true);
+  if (showing()) { if (back === true || inRound()) return next(); session.loud = ''; return choose(true); }
+  if (!session.heardYou) return session.q ? pose() : ask();
+  back === true ? speak(session.q ? session.q.line : `${verse().data.ref}. ${session.before ? 'Carry on from where you were.' : 'Whenever you’re ready.'}`, recite) : recite(true);
 }
-/* On the result screen: the microphone goes off, and the buttons stay */
+/* Stops talking and listening, and waits for a tap. What you've said of the verse so far is kept */
+function rest(line, then) {
+  if (!session || session.state === 'rest' || session.state === 'problem') return;
+  if (showing() && !then) return quiet();
+  if (session.state === 'listen' && !session.q) session.before = `${session.before} ${heard()}`.trim();
+  hushAll(); awake(false); session.speaking = false; session.why = line || ''; session.then = then || resume; to('rest');
+}
+/* On the result screen: the microphone goes off, and the result stays */
 function quiet() { if (!showing()) return; hushAll(); awake(false); session.speaking = false; session.micOff = true; clock(false); draw(); }
 
 /* ---------- A session ---------- */
-export function quizWith(name, list) { if (session) finish(); start(name, list); }
-function start(name, list, quick) {
-  picking = ''; recap = null;
-  session = { name, list: list.map(v => v.id), at: 0, past: [], line: '', before: '', done: 0, right: 0, asked: 0, knew: 0, log: [], quick, began: Date.now(), held: 0 };
+export function quizWith(name, list) { hushAll(); session = held = null; start(name, list); }
+function start(name, list, quick, lead = '') {
+  hushAll(); recap = chat = held = null;
+  session = { name, list: list.map(v => v.id), at: 0, tried: {}, skipped: [], line: '', before: '', done: 0, right: 0, streak: 0, asked: 0, knew: 0, log: [], quick, lead, lost: 0, silent: 0, began: Date.now(), held: 0 };
   if (navigator.onLine === false) return trouble('network');
   ask();
 }
 /* Quick questions, about the verses you've already started learning */
-function startQuick() {
-  const qs = makeQuiz(app.verses(), 8);
-  if (!qs.length) return draw('I need a few more verses before I can ask quick questions.');
-  picking = ''; start('Quick quiz', qs.map(q => find(q.id)), qs);
-}
+function startQuick() { const qs = makeQuiz(app.verses(), 8); start('Quick quiz', qs.map(q => find(q.id)), qs, line('quiz')); }
 function ask() {
   if (session.quick) return pose(session.quick[session.at]);
-  const v = verse();
-  session.before = session.clue = ''; session.hints = 0; session.first = null; session.heardYou = session.nudged = session.helped = false;
-  speak(intro(v.data, session.at), recite);
+  const v = verse(); if (!v) return next();
+  session.before = session.clue = ''; session.hints = session.silent = 0; session.first = session.tried[v.id] || null; session.heardYou = session.nudged = session.helped = false;
+  const lead = session.lead; session.lead = ''; speak(intro(v.data, session.at, lead), recite);
 }
-const intro = (d, at) => { const slip = slipped(d); return `${at ? 'Here’s another' : 'Let’s start with this one'}. ${d.ref}. ${slip ? `It was tricky ${slip}, so take your time.` : 'Whenever you’re ready.'}`; };
+/* What Squire says before each verse. In a round it's mostly just the reference */
+function intro(d, at, lead) {
+  const slip = slipped(d), n = session.list.length, half = n > 3 && at === Math.ceil(n / 2), last = n > 2 && at === n - 1;
+  return [lead || (!at ? line('begin') : last ? 'Last one!' : half ? 'You’re halfway there, and doing great.' : ''), `${d.ref}.`, slip ? `It was tricky ${slip}, but you’ve got this.` : n === 1 ? 'Whenever you’re ready.' : ''].filter(Boolean);
+}
 /* While you recite, an AI voice gets the next opening line ready, so you don't wait for it */
 function lookAhead() {
   const at = session.at + 1, q = session.quick?.[at], v = !session.quick && find(session.list[at]); if (!ai.voiceName() || session.ahead === at || !q && !v || timeUp()) return;
-  session.ahead = at; ai.prepare(q ? sayable(q.line, [find(q.id)?.data.ref, ...(q.refs || [])]) : sayable(intro(v.data, at), [v.data.ref]));
+  session.ahead = at; if (q) ai.prepare(sayable(q.line, [find(q.id)?.data.ref, ...(q.refs || [])])); else for (const part of intro(v.data, at)) ai.prepare(sayable(part, [v.data.ref]));
 }
 /* Asks a quick question. Nothing about it is saved to the verse, because it isn't the whole passage */
 function pose(q = session.q) {
   const v = find(q.id); if (!v) { session.q = null; return next(); }
-  session.q = q; session.before = session.clue = ''; session.hints = 0; session.heardYou = session.nudged = session.helped = false;
-  speak(`${session.quick ? '' : 'Quick question. '}${q.line}`, recite);
+  session.q = q; session.before = session.clue = ''; session.hints = session.silent = 0; session.heardYou = session.nudged = session.helped = false;
+  const lead = session.lead; session.lead = ''; speak([lead, q.line], recite);
 }
 /* When was it last missed? Only if it hasn't gone well since, and not too long ago */
 function slipped(d) {
@@ -178,42 +205,64 @@ function slipped(d) {
   return days < 0 || days > 13 ? '' : !days ? 'earlier today' : days === 1 ? 'yesterday' : days < 7 ? `on ${new Date(d.slip + 'T12:00').toLocaleDateString('en-US', { weekday: 'long' })}` : 'last week';
 }
 function next() {
-  // After every third verse in a longer session, one quick question. Never about a verse that's still coming up
-  if (!timeUp() && !session.q && !session.quick && session.list.length > 3 && session.at + 1 < session.list.length && (session.at + 1) % 3 === 0) {
-    const coming = new Set(session.list.slice(session.at + 1)), all = app.verses(), [q] = makeQuiz(all, 1, all.filter(v => !coming.has(v.id)));
-    if (q) return pose(q);
+  const lead = session.lead; session.prior = showing() && !session.q && session.first ? { id: verse()?.id, first: session.first, result: session.result } : null;
+  if (!inRound() && !session.quick) {   // one verse: on to whatever you'd like
+    const n = app.ready().length; toChat(); chat.after = true;
+    return n ? talk([lead, `${ready(n)} ready.`, `Want to go through ${n === 1 ? 'it' : 'them'}, or do something else?`], 'today') : talk([lead, line('anything')], 'extra');
   }
   session.q = null; session.at++;
   if (session.at < session.list.length && !timeUp()) return ask();
-  finish('', true, session.at < session.list.length && minutes());
+  finish('end', session.at < session.list.length && minutes());
 }
-/* up: how many minutes, when the time ran out before the verses did */
-function finish(line, aloud, up) {
-  const s = session; hushAll(); awake(false); session = null; picking = ''; recap = null;
-  if (s && (s.done || s.asked || up)) { line = `${up ? `That’s ${up} minutes. ` : ''}${s.done || s.asked ? ending(s) : 'We can pick this up any time.'}`; recap = { ...s, line, left: up ? s.list.slice(s.at) : [] }; }
-  line ||= 'That’s the end of the list. We can do it properly another time.';
-  draw(line); scrollTo(0, 0); if (aloud && onScreen) say(sayable(line, s ? s.log.map(l => l.ref) : []));
+/* You skipped back to the verse before. Only its first try is ever saved */
+function goBack() {
+  if (session.quick || !session.at) return session.quick ? pose() : (session.lead = 'Sure.', ask());
+  session.q = null; session.at--; session.lead = 'Sure, let’s go back.'; ask();
+}
+/* how: 'end' of the list, or you asked to 'stop'. up: how many minutes, when the time ran out before the verses did */
+function finish(how, up) {
+  const s = session, over = showing(); hushAll(); session = held = null; chat = fresh(); recap = null;
+  const did = s.done || s.asked, left = how === 'stop' ? s.list.slice(s.at + (over ? 1 : 0)) : up ? s.list.slice(s.at) : [];
+  const missed = [...new Set([...s.log.filter(l => !l.good).map(l => l.id), ...s.skipped])].filter(find);
+  if (did) recap = { ...s, left, missed, from: s.list.length - left.length };
+  const lead = s.lead, close = [lead, up ? `That’s ${up} minutes.` : '', did ? ending(s) : ''];
+  if (how === 'stop') return bye(close);
+  if (!did) return talk([...close, 'That’s the end of the list. Want to do something else?'], 'else');
+  if (missed.length && !s.quick) return talk([...close, missed.length === 1 ? 'Want to go over the one that slipped?' : `Want to go over the ${missed.length} that slipped?`], 'missed');
+  if (left.length) return talk([...close, 'Want to keep going, or call it a day?'], 'more');
+  talk([...close, line('anything')], 'else');
 }
 
 /* tapped: you asked it to listen. Without that, it waits if listening by itself is turned off */
 function recite(tapped) {
-  keepLine(); session.heardYou = true; session.speaking = false;
+  session.heardYou = true; session.speaking = false;
   if (!autoListen() && tapped !== true) return to('ready');
   to('listen'); lookAhead();
   const v = verse(), q = session.q, all = t => `${session.before} ${t}`.trim(), text = verseWords();
-  const whole = t => { if (q) return judge(q, all(t), v.data.also).ok; const p = place(v.data.text, all(t), opts(v)); return p.at === p.total && p.got >= p.total * .85; };
-  listen(t => { $('squirebody').querySelector('.mic')?.classList.toggle('heard', !!t); }, t => {
-    const c = whileReciting(t, text);
+  const whole = t => { if (q) return judge(q, all(t), v.data.also).ok; const p = place(v.data.text, split(all(t), v).text, opts(v)); return p.at === p.total && p.got >= p.total * .85; };
+  // After the verse there's a moment for the reference. Saying it means you're finished
+  const long = t => {
+    if (!t) return PAUSE.silent; if (whileReciting(t, text).command) return PAUSE.command;
+    if (q) return whole(t) ? PAUSE.complete : PAUSE.answering;
+    const said = split(all(t), v), full = whole(t); return full ? said.right ? PAUSE.complete : PAUSE.reference : said.heard && said.text ? PAUSE.reference : PAUSE.reciting;
+  };
+  listen(t => orb?.classList.toggle('heard', !!t), t => {
+    const c = whileReciting(t, text), p = session.prior;
     if (c.command === 'hint') return hint(c.text);
-    if (c.command === 'skip') { you('Skip.'); return next(); }
-    if (c.command === 'stop') return finish('We can pick this up any time.', true);
+    if (c.command === 'skip') { if (!q) session.skipped.push(v.id); session.lead = line('skip'); return next(); }
+    if (c.command === 'stop') return finish('stop');
+    if (c.command === 'wait') return rest();
+    if (c.command === 'back') return goBack();
+    if (c.command === 'count') { if (!p?.result.mayCount || q) return speak('Sorry about that! Go ahead and say it once more.', recite); p.result.mayCount = false; return credit(p).then(() => session && speak(['Sorry about that! I’ve counted it.', `Now, ${v.data.ref}.`], recite)); }
     if (c.command === 'repeat') return q ? pose() : ask();
     if (REPLIES[c.command]) return speak(REPLIES[c.command](), recite);
     if (all(c.text)) return grade();
-    if (session.nudged) return rest('I’ll wait here. Tap when you’re ready.');
-    session.nudged = true; speak('Take your time. I’m listening.', recite);
-  }, t => !t ? PAUSE.silent : whileReciting(t, text).command ? PAUSE.command : whole(t) ? PAUSE.complete : q ? PAUSE.answering : PAUSE.reciting);
+    if (session.nudged) return rest('Tap the circle when you’re ready.');
+    session.nudged = true; speak(line('patient'), recite);
+  }, long);
 }
+/* Takes the closing reference off what you said */
+const split = (t, v) => endRef(t, v.data.ref, v.data.text, opts(v));
 /* The words you're expected to begin with, so they're never taken for a command */
 const verseWords = () => session.before ? '' : session.q ? session.q.rest || '' : verse().data.text;
 const REPLIES = { progress: () => report(), meaning: () => 'I’ll leave that for you to explore. I’m here to help you memorize it.' };
@@ -229,11 +278,11 @@ async function hint(said = heard()) {
   if (!hintsOn()) { session.before = `${session.before} ${said}`.trim(); return speak('We’re practicing without help for now. Take your time.', recite); }
   if (session.q) {
     const { hints } = session.q, h = hints[Math.min(session.hints++, hints.length - 1)];
-    session.before = `${session.before} ${said}`.trim(); session.clue = h.show; session.helped = true; you('Hint, please.');
+    session.before = `${session.before} ${said}`.trim(); session.clue = h.show; session.helped = true;
     return speak(h.say, recite);
   }
   const v = verse(), d = v.data;
-  session.before = `${session.before} ${said}`.trim(); session.helped = true; you('Hint, please.');
+  session.before = `${session.before} ${said}`.trim(); session.helped = true;
   const p = place(d.text, session.before, opts(v)), begun = !!session.before && p.at > 0, themes = themesOf(d).map(t => t.toLowerCase());
   if (begun && !p.next) { hushAll(); return grade(); }   // nothing left to hint at
   const facts = { ref: d.ref, text: d.text, themes, begun, at: p.at };
@@ -250,66 +299,111 @@ async function hint(said = heard()) {
     const built = `The ${which} word is “${word}”.`, line = ai.on() ? await wording(() => ai.hint({ ...facts, word }), 'think', built) : built;
     return line === null ? undefined : speak(line, recite);
   }
-  session.hints = 3; session.clue = firstLetters(d.text); speak('Here are the first letters. Carry on from where you were.', recite);
+  session.hints = 3; session.clue = firstLetters(d.text); speak('The first letters are on your screen. Carry on from where you were.', recite);
 }
 const heard = () => { if (!ear || session.speaking) return ''; const t = session.loud ? withoutEcho(ear.text(), session.loud) : ear.text(); return whileReciting(t, verseWords()).text; };
 
 async function grade() {
-  const me = ++turn, v = verse(), mine = ear, loud = session.loud; clearTimeout(timer); ear = null;
+  const me = ++turn, v = verse(), mine = ear, loud = session.loud, words = verseWords(), before = session.before, part = heard(), q = session.q; clearTimeout(timer); ear = null;
+  session.before = `${before} ${part}`.trim();   // kept in case you pause while the last words arrive
+  to('think');
   const raw = await mine?.finish() || '';
   if (me !== turn || !session) return;
-  const said = `${session.before} ${whileReciting(loud ? withoutEcho(raw, loud) : raw, verseWords()).text}`.trim(), q = session.q;
+  const said = `${before} ${whileReciting(loud ? withoutEcho(raw, loud) : raw, words).text}`.trim();
   session.before = '';
   if (!said) return speak('I didn’t catch any words. Let’s give it another go.', recite);
   if (q) {
     const { ok, near } = judge(q, said, v.data.also), again = q.answered; q.answered = true;
     if (!again) { session.asked++; if (ok) session.knew++; }
-    session.clue = ''; session.result = { ok, said, mayCount: !ok && !again }; session.past = []; session.line = ''; session.micOff = false; session.missedCommand = '';
-    return speak(ok ? line(session.helped ? 'helped' : 'knew') : `${near && q.kind === 'where' ? 'Right book!' : line('unsure')} ${q.answer}`, choose, 'answer');
+    session.clue = ''; session.result = { ok, said, mayCount: !ok && !again }; session.micOff = false;
+    return speak(ok ? line(session.helped ? 'helped' : 'knew') : [near && q.kind === 'where' ? 'Right book!' : line('unsure'), q.answer], choose, 'answer');
   }
-  const r = check(v.data.text, said, opts(v)), first = !session.first;
+  const { text, heard: named, right: namedRight } = split(said, v);
+  if (!text.trim()) return speak('I heard the reference. Now the verse, whenever you’re ready.', recite);
+  const r = check(v.data.text, text, opts(v)), first = !session.first;
   session.clue = '';
   // Your first try at a verse is the one that's saved. A hint means it comes back tomorrow, as in the Out loud mode
-  if (first) { session.first = { data: v.data, good: r.perfect && !session.helped }; session.done++; if (session.first.good) session.right++; }
+  if (first) { session.first = session.tried[v.id] = { data: v.data, good: r.perfect && !session.helped }; session.done++; if (session.first.good) session.right++; session.streak = session.first.good ? session.streak + 1 : 0; }
   const memorized = first && await app.record(v.id, session.first.data, session.first.good), slips = r.total - r.right + r.extra;
   if (first) session?.log.push(session.first.log = { id: v.id, ref: v.data.ref, good: session.first.good, note: memorized ? 'Memorized now' : !r.perfect ? `${app.plural(slips, 'word')} to work on` : session.helped ? 'With a hint' : 'Word for word', memorized });
   if (me !== turn || !session) return;
-  session.result = { r, said, first, mayCount: first && !r.perfect && !session.helped }; session.past = []; session.line = ''; session.micOff = false; session.missedCommand = '';
+  session.result = { r, said, first, mayCount: first && !r.perfect && !session.helped }; session.micOff = false; session.silent = 0;
   const tricky = first && r.perfect && !session.helped && slipped(session.first.data), built = reaction(r, first, session.helped, memorized, tricky);
   const missed = r.pieces.filter(p => p.kind !== 'ok' && p.kind !== 'extra').map(p => p.show), extra = r.pieces.filter(p => p.kind === 'extra').map(p => p.said);
-  // Only this goes to the AI. Never your notes, names or playlists
-  const words = ai.on() ? await wording(() => ai.reaction({ ref: v.data.ref, text: v.data.text, themes: themesOf(v.data), perfect: r.perfect, right: r.right, total: r.total, slips, missed, extra, said, first, helped: session.helped, memorized: !!memorized, tricky: tricky || '' }), 'result', built) : built;
-  if (words !== null) speak(words, choose, 'result');
+  // In a round, Squire answers at once with its own words. Only this goes to the AI, never your notes, names or playlists
+  const words1 = ai.on() && !inRound() ? await wording(() => ai.reaction({ ref: v.data.ref, text: v.data.text, themes: themesOf(v.data), perfect: r.perfect, right: r.right, total: r.total, slips, missed, extra, said: text, first, helped: session.helped, memorized: !!memorized, tricky: tricky || '' }), 'result', built) : built;
+  if (words1 === null) return;
+  const cheer = first && session.streak > 2 && (session.streak === 3 || session.streak % 5 === 0) ? `That’s ${count(session.streak)} in a row!` : '', reference = named && !namedRight ? `${r.perfect ? 'And that' : 'That'} one is ${v.data.ref}.` : '';
+  session.prompt = inRound() ? '' : line(r.perfect ? 'after' : 'retry'); session.asking = r.perfect ? '' : 'again';
+  speak([words1, cheer, fix(v.data.text, r), reference, session.prompt], choose, 'result');
+}
+/* The right words, said back to you: the phrase around a slip or two, or the whole verse if more got away */
+function fix(text, r) {
+  if (r.perfect) return '';
+  const slips = r.total - r.right + r.extra; if (slips > 2 && text.length <= 500) return `Here’s how it goes. ${text}`;
+  const said = phrases(r.pieces).map(p => `“${p}”`);
+  return `It’s ${andList(said)}.${slips > 3 ? ' The rest is marked on your screen.' : ''}`;
 }
 /* It misheard you. The try is saved again as a good one, from where the verse was before.
    One or two words that sound close are remembered for this verse, so the same mix-up is accepted next time */
+async function credit({ id, first, result }) {
+  const slips = result.r.pieces.filter(p => p.kind !== 'ok');
+  first.good = true; session.right++; session.streak++;
+  first.log.memorized = await app.record(id, first.data, true); first.log.good = true; first.log.note = first.log.memorized ? 'Memorized now' : 'Counted as right';
+  if (slips.length < 3) await app.learn(id, slips.map(p => p.misheard).filter(m => m && mayMishear(m.want, m.heard)));
+}
 async function countIt() {
   if (!session.result.mayCount) return next();
-  if (session.q) { session.result.mayCount = false; session.knew++; return next(); }
-  const me = turn, log = session.first.log, id = verse().id, slips = session.result.r.pieces.filter(p => p.kind !== 'ok'); session.result.mayCount = false;
-  session.first.good = true; session.right++;
-  log.memorized = await app.record(id, session.first.data, true); log.good = true; log.note = log.memorized ? 'Memorized now' : 'Counted as right';
-  if (slips.length < 3) await app.learn(id, slips.map(p => p.misheard).filter(m => m && mayMishear(m.want, m.heard)));
+  session.result.mayCount = false; session.lead = 'Sorry about that! I’ve counted it.';
+  if (session.q) { session.knew++; return next(); }
+  hushAll(); const me = turn; await credit({ id: verse().id, first: session.first, result: session.result });
   if (me === turn && session) next();
 }
-function retry() { you('Let me try again.'); session.before = session.clue = ''; session.nudged = false; }
 
-/* ---------- What Squire says. None of these contain a command, in case the microphone hears them ---------- */
+/* ---------- What Squire says. Warm and short. None of these is a command by itself, in case the microphone hears it ---------- */
 const LINES = {
+  begin: ['Let’s do it!', 'Great, here we go!', 'Perfect, let’s begin.', 'All right, you’ve got this!'],
+  quiz: ['Ooh, fun. Here’s your first question.', 'Quiz time! Here we go.', 'Love it. Let’s see what you know.'],
   memorized: ['Word for word, and that one is memorized now. Wonderful!', 'That’s it, you’ve got this one memorized!'],
-  perfect: ['Word for word. Nicely done!', 'Every word, just right.', 'Perfect. That was lovely.', 'Spot on, start to finish.'],
-  knew: ['That’s it!', 'Yes, that’s right.', 'You know it well.', 'Exactly right.'],
-  unsure: ['Not quite.', 'Good try.'],
-  helped: ['That’s right, with a little help.', 'You got there, with a little help.'],
-  retried: ['There it is! All the words this time.', 'Yes! That was word for word.'],
-  one: ['So close! Just one word slipped.', 'Almost perfect. One word got away.'],
-  two: ['Close! Two words slipped.', 'Nearly all of it. Two words got away.'],
-  few: ['You’ve got most of it. A few words slipped.', 'Getting there. Have a look at the marked words.'],
-  many: ['Good effort. This one needs a little more time.', 'That’s a tough one. Have a look at it, and it will come.']
+  perfect: ['You got it!', 'Yes! Word for word.', 'Beautiful, every word.', 'That’s exactly it. Well done!', 'Spot on!', 'Perfect. That was lovely.', 'You really know that one!'],
+  knew: ['You got it!', 'Yes, that’s right!', 'You know it well.', 'Exactly right!'],
+  unsure: ['Not quite, but good try!', 'Ooh, that’s a tricky one.', 'Good guess!'],
+  helped: ['You got there, with a little help. Nice!', 'That’s it! A little help never hurts.'],
+  retried: ['There it is! All the words this time.', 'Yes! You fixed it. Well done!'],
+  one: ['So close! Just one little word.', 'Almost! One word got away.', 'Really good, just one small slip.'],
+  two: ['So close! Just two words.', 'Nearly all of it! Two words got away.'],
+  few: ['You’ve got most of it. Nice work!', 'You’re getting there!', 'Good, it’s really coming together.'],
+  many: ['Good try, that’s a tough one.', 'That one takes time, and you’re working on it. Good for you.', 'It’s okay, this one will come.'],
+  after: ['Want to do another?', 'Shall we do another one?', 'Want to keep the good work going?'],
+  retry: ['Want to give it another try?', 'Shall we give that one another go?', 'Want one more try at it?'],
+  retrying: ['You’ve got this.', 'Take your time.', 'Here we go.'],
+  skip: ['No problem.', 'That’s okay, we can come back to it.', 'Sure thing.'],
+  patient: ['Take your time. I’m listening.', 'No rush at all. I’m right here.', 'You can ask for a hint if you’d like one.'],
+  still: ['I’m still here! What would you like to do?', 'No rush. What sounds good?', 'Take your time. What shall we do?'],
+  anything: ['Is there anything else you’d like to practice?', 'Would you like to do some more?', 'Want to do a little more together?'],
+  what: ['I’m here! What would you like to do?', 'Good to hear from you. What shall we do?', 'Hello again! What sounds good?'],
+  other: ['Sure! You can name a verse, a theme or a playlist, or have a quick quiz. What sounds good?', 'Of course. What would you like? A theme, a playlist, or maybe one verse?', 'Happy to! Tell me a verse, a book or a theme.'],
+  unclear: ['Sorry, I didn’t quite get that. What would you like to practice?', 'Hmm, I’m not sure what you’d like. Could you say it another way?'],
+  bye: ['I’m here whenever you want me.', 'I enjoyed that. See you soon!', 'Have a lovely day!', 'Nice spending time with you.']
 };
+const EXAMPLES = ['You could say “the one about peace”, or “quiz me”.', 'Try something like “an easier one”, or “Romans 8:28”.'];
+const BLOCKED = 'Tap the circle to start.', LATER = 'Tap the circle when you’re ready.';
 const said = {};
 /* Takes turns, so you don't hear the same line twice in a row */
 const line = kind => LINES[kind][said[kind] = ((said[kind] ?? Math.floor(Math.random() * 9)) + 1) % LINES[kind].length];
+const count = n => 'no one two three four five six seven eight nine ten'.split(' ')[n] || String(n), cap = s => s[0].toUpperCase() + s.slice(1);
+const ready = n => `${cap(count(n))} ${n === 1 ? 'verse is' : 'verses are'}`;
+/* The greetings. They take turns, and are built in, so there's no wait for AI words */
+const HELLO = {
+  empty: () => ['Hey, I’m Squire! You don’t have any verses yet. Want to add your first one?', 'Hi there! Let’s get you started. Shall we add your first verse?', 'Hello, I’m Squire, and I’ll help you learn your verses. Want to add one now?'],
+  ready: n => { const it = n === 1 ? 'it' : 'them'; return [`Hey! ${ready(n)} ready today. Want to start there, or do something else?`, `Hi, it’s good to see you! ${ready(n)} ready. Shall we go through ${it}, or is there something else you’d like?`, `Hello! You have ${count(n)} ${n === 1 ? 'verse' : 'verses'} waiting. Want to jump right in, or pick something else?`, `There you are! ${ready(n)} ready for you. Want to do ${it} now, or try something different?`]; },
+  none: () => ['Hey! You’re all caught up, nice work. Want a little extra practice, or something else?', 'Hi there! Nothing is due today. Want to go over a few just for fun, or pick something yourself?', 'Hello! You’re right on track. Shall we do some extra practice, or is there something else you’d like?']
+};
+const BACK = ref => ['Welcome back! Want to pick up where we left off, or do something else?', `Hey, you’re back! Shall we pick up at ${ref}, or do something else?`, `Good to have you back. Want to keep going from ${ref}, or try something different?`];
+function hello() {
+  const all = app.verses().length, n = app.ready().length, list = (!all ? HELLO.empty : n ? HELLO.ready : HELLO.none)(n);
+  return { line: list[(+app.memory('squirehello') || 0) % list.length], ask: !all ? 'add' : n ? 'today' : 'extra' };
+}
 function reaction(r, first, helped, memorized, slip) {
   const slips = r.total - r.right + r.extra;
   if (r.perfect && first && !helped && !memorized && slip) return `This one was tricky ${slip}, and you just got every word!`;
@@ -318,118 +412,222 @@ function reaction(r, first, helped, memorized, slip) {
 }
 function ending({ done, right, list, asked, knew, log }) {
   const got = log.filter(l => l.memorized).map(l => l.ref), extra = got.length ? ` ${got.length > 3 ? `${got.length} verses are` : `${andList(got)} ${got.length === 1 ? 'is' : 'are'}`} memorized now!` : '';
-  if (!done) return knew === asked ? asked === 1 ? 'You got it. Well done!' : `All ${asked} right. You know your verses well!` : `You got ${knew} of ${asked}. Nice work.`;
+  if (!done) return knew === asked ? asked === 1 ? 'You got it. Well done!' : `All ${asked} right. You know your verses well!` : `You got ${knew} of ${asked}. Nice work!`;
   return score(done, right, list) + extra;
 }
 function score(done, right, list) {
-  if (list.length === 1) return right ? 'You got it. Well done!' : 'Good work. It comes back tomorrow, so it stays fresh.';
-  return right === done && done > 1 ? `${done === 2 ? 'Both' : `All ${done}`} right. What a session!` : right ? `You got ${right} of ${done} on the first try. Good work today.` : 'Good work today. These come back tomorrow, and they’ll be easier.';
+  if (list.length === 1) return right ? 'Well done today!' : 'Good work. It comes back tomorrow, so it stays fresh.';
+  return right === done && done > 1 ? `${done === 2 ? 'Both' : `All ${done}`} right. What a session!` : right ? `You got ${right} of ${done} on the first try. Good work today!` : 'Good work today. These come back tomorrow, and they’ll be easier.';
 }
 
-/* After a result, listens for what to do next */
+/* After a result. In a round there's a short gap to say something, and then Squire moves on. With one verse, it asks what you'd like */
+const gap = () => ai.hearing() ? PAUSE.gap + 800 : PAUSE.gap;   // OpenAI's words take a little longer to arrive
 function choose(tapped) {
-  session.speaking = false; if (!autoListen() && tapped !== true) return quiet();
-  session.micOff = false; clock(true); draw();
-  const act = t => {
-    const c = command(t), q = session.q, perfect = q || session.result.r.perfect;
-    if (q && c === 'again') return pose();
-    if (REPLIES[c]) return speak(REPLIES[c](), choose, session.state);
-    if (c === 'again' || c === 'hint' && !perfect) { if (c === 'hint') { session.before = ''; return hint(''); } retry(); return speak(`${verse().data.ref}. Go ahead.`, recite); }
-    if (c === 'count') return countIt();
-    if (['next', 'skip', 'done'].includes(c)) return next();
-    if (c === 'stop') return finish('We can pick this up any time.', true);
-    if (c === 'repeat') return speak(session.line, choose, session.state);
-    if (!t) return quiet();
-    session.missedCommand = t; ear?.close(); ear = null; session.loud = ''; choose(true);
+  session.speaking = false; const full = tapped === true, round = inRound();
+  if (!autoListen() && !full) { if (!round) return quiet(); draw(); const me = turn; timer = setTimeout(() => { if (me === turn) next(); }, PAUSE.gap); return; }
+  session.micOff = false; clock(true);
+  listen(null, t => act(t), t => !t ? !round ? PAUSE.result : full ? PAUSE.greeting : gap() : command(t) ? PAUSE.command : PAUSE.talking);
+  draw();   // after the microphone opens, so the circle shows it's listening
+}
+function act(t, c = command(t)) {
+  const q = session.q, round = inRound(), more = l => speak(l, choose, session.state), perfect = q || session.result.r.perfect;
+  if (!t) { if (round) return next(); if (session.silent++) { session.why = LATER; return quiet(); } return more(session.prompt || line('still')); }
+  session.silent = 0; if (c) session.lost = 0;
+  if (c === 'wait') return quiet();
+  if (c === 'again') { if (q) return pose(); retry(); return speak([line('retrying'), `${verse().data.ref}.`], recite); }
+  if (c === 'hint' && !perfect) { retry(); return hint(''); }
+  if (c === 'count') return countIt();
+  if (c === 'back') return goBack();
+  if (c === 'next' || c === 'skip' || c === 'done' && round) return next();
+  if (c === 'stop' || c === 'done') return finish('stop');
+  if (c === 'repeat') return more(session.line);
+  if (REPLIES[c]) return more([REPLIES[c](), session.prompt]);
+  if (round && (t.split(/\s+/).length < 2 || session.lost > 1)) return next();
+  asked(t);
+}
+function retry() { session.before = session.clue = ''; session.nudged = false; }
+
+/* ---------- Everyday requests ---------- */
+const wishFrom = asking => ({ verses: app.verses(), playlists: app.playlists(), asking, now: session && !session.quick && !session.q ? verse() : null });
+/* After a result, you said something that isn't one of the short commands */
+async function asked(t) {
+  session.micOff = false; const state = session.state, round = inRound(), want = await wording(() => understand(t, wishFrom(session.asking || '')), state, null);
+  if (!want) return;
+  const go = want.do === 'yes' ? session.asking || 'more' : want.do === 'no' ? session.asking === 'again' ? 'next' : 'stop' : want.do;
+  if (round && ['yes', 'no'].includes(want.do)) return next();
+  session.lost = go === 'none' ? session.lost + 1 : 0;
+  if (go === 'practice' || go === 'today' && round) {
+    const list = go === 'today' ? app.ready() : want.verses, same = !session.q && list.length === 1 && list[0].id === verse().id;
+    if (same) return act(t, 'again');
+    if (round && !session.quick && list.length) {
+      // These come next, and whatever was left in the list comes after them
+      const ids = list.map(v => v.id).filter(id => go !== 'today' || id !== session.list[session.at]), later = session.list.slice(session.at + 1).filter(id => !ids.includes(id));
+      session.list = [...session.list.slice(0, session.at + 1), ...ids, ...later]; session.q = null; session.lead = want.line || line('begin'); session.ahead = 0; session.at++;
+      return session.at < session.list.length ? ask() : finish('end');
+    }
+  }
+  if (go === 'none') return speak(session.lost > 1 ? EXAMPLES[0] : want.line || line('unclear'), choose, state);
+  if (go === 'hint') return toChat(round, { do: 'help' });
+  if (['again', 'repeat', 'count', 'next', 'skip', 'stop', 'done', 'wait', 'back', 'progress', 'meaning'].includes(go)) return act(t, go);
+  toChat(round, { ...want, do: go });
+}
+/* Leaves the verse and talks about what to do. keep: the rest of the round is still there to come back to */
+function toChat(keep, want) { const s = session; hushAll(); session = null; recap = null; held = keep ? s : null; chat = fresh(); if (want) grant(want); }
+
+/* ---------- Talking about what to do: the greeting, and after the last verse ----------
+   chat.ask: what "yes" would mean, after Squire's last question */
+const fresh = () => ({ state: 'paused', line: '', ask: '', heard: '', silent: 0, lost: 0, wake: greet });
+function greet() {
+  if (held) { held.list = held.list.filter(id => find(id)); if (!find(held.q ? held.q.id : held.list[held.at])) held = null; }
+  recap = null; chat = fresh();
+  if (!held) { const { line, ask } = hello(); app.memory('squirehello', String((+app.memory('squirehello') || 0) + 1)); return talk(line, ask); }
+  const back = BACK(find(held.q ? held.q.id : held.list[held.at]).data.ref); talk(back[said.back = ((said.back ?? 2) + 1) % back.length], 'resume');
+}
+/* Says something, then listens for what you'd like */
+async function talk(line, ask = '', over) {
+  hushAll(); awake(true); const me = turn, parts = [line].flat().filter(Boolean), aloud = t => sayable(t, app.verses().map(v => v.data.ref));
+  Object.assign(chat, { state: 'talk', line: join(parts), ask, why: '', wake: () => talk(line, ask, over) }); draw(); scrollTo(0, 0);
+  if (navigator.onLine === false && !over) return chatTrouble('network');
+  if (!over && autoListen() && ai.hearing()) ai.earPass().catch(() => {});
+  const went = await sayAll(parts.map(aloud), () => me === turn && chat); if (me !== turn || !chat) return;
+  if (went === false) return pauseChat(BLOCKED, true);
+  over ? pauseChat('', false, again) : tune();
+}
+const bye = lead => talk([lead, line('bye')].flat(), '', true);
+/* The circle was tapped after goodbye */
+const again = () => { if (held) return greet(); const n = app.ready().length; if (!app.verses().length) return greet(); recap = null; chat = fresh(); talk(line('what'), n ? 'today' : 'extra'); };
+function tune(tapped) {
+  if (!autoListen() && tapped !== true) return pauseChat('', false, () => tune(true));
+  hushAll(); awake(true); const me = turn; Object.assign(chat, { state: 'listen', why: '' }); draw();
+  const quiet = async () => {
+    const mine = ear; ear = null; chat.state = 'think'; draw(); const t = (await mine?.finish() || '').trim(); if (me !== turn || !chat) return;
+    if (!t) { if (chat.silent++) { chat.silent = 0; return pauseChat(LATER); } return talk(line('still'), chat.ask); }
+    chat.silent = 0; chat.heard = t; const want = await understand(t, wishFrom(chat.ask)); if (me === turn && chat) grant(want);
   };
-  listen(null, act, t => !t ? PAUSE.silent : command(t) ? PAUSE.command : PAUSE.talking);
+  const hear = t => { if (me !== turn) return; orb?.classList.toggle('heard', !!t); clearTimeout(timer); timer = setTimeout(quiet, !t ? PAUSE.greeting : command(t) ? PAUSE.command : PAUSE.talking - 500); };
+  ear = openBestEar({ onText: hear, onTrouble: code => { if (me === turn) { ear = null; chatTrouble(code); } }, onSwitch: () => { if (me === turn) draw(); } });
+  hear('');
+}
+/* why: what the screen says. repeat: say the question again after a tap, instead of only listening */
+function pauseChat(why = '', repeat, wake) { hushAll(); awake(false); const say = chat.wake; Object.assign(chat, { state: 'paused', why, wake: wake || (repeat ? say : () => tune(true)) }); draw(); }
+function chatTrouble(code) { hushAll(); awake(false); Object.assign(chat, { state: 'problem', why: problem(code), wake: greet }); draw(); }
+/* Does what you asked for */
+function grant(want) {
+  const now = app.ready(), ask = chat.ask, go = want.do === 'yes' ? ask || (now.length ? 'today' : 'extra') : want.do, names = app.playlists().filter(l => l.verses.length).map(l => l.name), all = app.verses();
+  if (go !== 'none') chat.lost = 0;
+  const back = held ? 'resume' : ask === 'add' ? 'add' : now.length ? 'today' : all.length ? 'extra' : 'add', begin = (name, list, quick) => start(name, list, quick, want.line || '');
+  switch (go) {
+    case 'practice': return begin(want.name, want.verses);
+    case 'extra': return all.length ? begin('Extra practice', wise(all).slice(0, 5)) : talk(HELLO.empty()[1], 'add');
+    case 'more': if (recap?.left.length) { const { left, quick, from, name } = recap, more = left.map((id, i) => [find(id), quick?.[from + i]]).filter(([v]) => v); return more.length ? begin(name, more.map(m => m[0]), quick && more.map(m => m[1])) : grant({ do: 'today' }); }   // falls through
+    case 'resume': if (held) { session = held; held = null; chat = recap = null; clock(true); return resume(true); }   // falls through
+    case 'today': case 'skip': return now.length ? begin('Today’s verses', now) : all.length ? talk('Nothing is due right now, so you’re all caught up! Want a little extra practice?', 'extra') : talk(HELLO.empty()[1], 'add');
+    case 'next': return grant({ do: 'more' });
+    case 'again': { const v = recap && find(recap.log.at(-1)?.id); return v ? begin('One verse', [v]) : grant({ do: 'more' }); }
+    case 'missed': { const list = recap?.missed.length ? recap.missed.map(find).filter(Boolean) : all.filter(v => slipped(v.data)); return list.length ? begin(list.length > 1 ? 'One more time' : 'One verse', list) : talk('Good news, nothing has slipped lately! Want to do something else?', 'else'); }
+    case 'quiz': return makeQuiz(all, 1).length ? startQuick() : talk('I need a few more verses before I can quiz you. Would you like to practice instead?', back);
+    case 'add': return app.go('add');
+    case 'else': return talk(all.length ? line('other') : HELLO.empty()[1], all.length ? '' : 'add');
+    case 'list': return names.length ? talk(`Sure, which one? You have ${andList(names.slice(0, 3))}${names.length > 3 ? `, and ${names.length - 3} more` : ''}.`, 'list') : talk('You don’t have any playlists yet, but you can name a verse or a theme. What sounds good?', '');
+    case 'verse': return talk('Sure, which one? You can say the reference.', 'verse');
+    case 'help': return talk('You could say “today’s verses”, “the one about peace”, “something easier” or “quiz me”. What sounds good?', back);
+    case 'progress': return talk([report(), now.length ? 'Want to go through them?' : 'Would you like some extra practice?'], now.length ? 'today' : 'extra');
+    case 'meaning': return talk([REPLIES.meaning(), 'What shall we practice?'], back);
+    case 'repeat': return talk(chat.line, ask);
+    case 'hint': return grant({ do: 'help' });
+    case 'count': return talk('Sorry about that! What did you say?', ask);
+    case 'wait': return pauseChat(LATER);
+    case 'back': return held ? grant({ do: 'resume' }) : grant({ do: 'again' });
+    case 'no': if (!recap && !chat.after && ask && ask !== 'add') return talk(line('other'), '');   // falls through
+    case 'stop': case 'done': return bye('');
+  }
+  // Not understood. The second time in a row, Squire gives examples. After a few, it waits for a tap
+  if (++chat.lost > 3) { chat.lost = 0; return pauseChat(LATER); }
+  talk(chat.lost === 1 ? want.line || line('unclear') : EXAMPLES[chat.lost % 2], ask);
 }
 
-/* ---------- The screens ---------- */
+/* ---------- The circle: the only control ---------- */
+const FACES = { talking: '<i></i>'.repeat(6), listening: MIC, thinking: '<b></b>'.repeat(3), paused: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>' };
+FACES.ready = MIC;
+function mode() {
+  if (!session) return { talk: 'talking', listen: 'listening', think: 'thinking' }[chat?.state] || 'paused';
+  if (session.speaking) return 'talking';
+  if (session.thinking || session.state === 'think') return 'thinking';
+  if (session.state === 'listen') return 'listening';
+  if (session.state === 'ready') return 'ready';
+  return showing() && !session.micOff ? ear ? 'listening' : 'ready' : 'paused';
+}
+function circle(small) {
+  const m = mode(), start = !session && !chat?.line;
+  if (!orb) { orb = app.button('', '', tap); }
+  if (orb.dataset.mode !== m) { orb.dataset.mode = m; orb.innerHTML = FACES[m]; }
+  orb.className = `orb ${m}${small ? ' small' : ''}`;
+  orb.ariaLabel = { talking: 'Squire is talking. Tap to interrupt', listening: 'Squire is listening. Tap to pause', thinking: 'Squire is thinking. Tap to pause', ready: 'Your turn. Tap to talk', paused: start ? 'Tap to start' : 'Paused. Tap to keep going' }[m];
+  return orb;
+}
+function tap() {
+  const m = mode(), go = () => { hushAll(); session.loud = ''; awake(true); };
+  if (session) {
+    if (m === 'talking') return cutIn();
+    if (m === 'listening' || m === 'thinking') return rest();
+    if (session.state === 'ready') { go(); return recite(true); }
+    if (showing()) { go(); session.why = ''; return session.micOff && inRound() ? next() : choose(true); }
+    return session.then();
+  }
+  if (!canTalk || !loaded) return;
+  if (!chat) return greet();
+  if (m === 'talking') return tune(true);
+  if (m === 'paused') return chat.wake();
+  pauseChat();
+}
+
+/* ---------- The screen ---------- */
 const hears = () => ai.hearing() ? 'Listening with OpenAI' : 'Listening';
-function draw(line) {
-  const { el, box, button, plural } = app, page = (...kids) => $('squirebody').replaceChildren(...kids.filter(Boolean)), v = session && verse();
-  $('squireend').hidden = !session;
-  $('squiresub').textContent = session ? session.q && !session.quick ? 'Quick question' : `${session.name} · ${session.at + 1} of ${session.list.length}` : 'Your study partner';
-  const state = session?.state || (recap ? 'summary' : 'idle');
-  $('squirebody').className = `wrap squire ${state}`;
-  const wave = small => { const e = box(small ? `orb small${session?.speaking ? '' : ' still'}` : 'orb'); e.append(...Array.from({ length: 6 }, () => el('i'))); e.ariaHidden = 'true'; return e; };
-  const mic = () => { const e = box('orb mic on'); e.innerHTML = MIC; e.ariaHidden = 'true'; return e; };
+function draw() {
+  if (!app) return;
+  const { el, box, button } = app, body = $('squirebody'), focused = document.activeElement === orb && !!orb, state = session?.state || (recap ? 'summary' : chat?.state === 'problem' ? 'problem' : 'talk');
+  const page = (...kids) => { body.replaceChildren(...kids.filter(Boolean)); if (focused && orb.isConnected) orb.focus({ preventScroll: true }); };
+  $('squiresub').textContent = session ? `${session.name} · ${session.at + 1} of ${session.list.length}` : 'Your study partner';
+  body.className = `wrap squire ${state}`;
+  const m = mode(), label = { talking: 'Squire is talking', listening: hears(), thinking: 'One moment…', ready: 'Your turn', paused: 'Paused' }[m];
   // Read out by a screen reader only when Squire isn't already saying it
-  const caption = (label, text, more) => { const e = box('caption', el('p', label, 'kicker'), el('p', text, 'line'), more); if (state !== 'talk') e.setAttribute('role', 'status'); return e; };
+  const caption = (label, text, more) => { const e = box('caption', el('p', label, 'kicker'), el('p', text, 'line'), more); if (m !== 'talking') e.setAttribute('role', 'status'); return e; };
+  // Buttons only show when talking can't work
+  const stuck = (text, again, without) => page(circle(), caption('Something’s in the way', text), box('stack', button('Try again', 'main wide', again), button('Practice without Squire', 'wide', without)));
+  if (!canTalk) return stuck('I can’t listen in this browser. Chrome works best.', draw, () => app.go('today'));
+  const notes = () => { const n = ai.note() || ai.voiceNote() || ai.earNote(); return n && el('p', n, 'hint center'); };
   if (!session) {
-    const all = app.verses(), ready = app.ready();
-    if (!canTalk) return page(wave(), caption('Squire', 'I can’t listen in this browser.'), box('stack', el('p', 'Open Sword Lab in Chrome to practice with Squire.', 'center'), button('Practice without Squire', 'main wide', () => app.go('today'))));
-    if (picking) return drawPicker(all);
-    if (recap) return page(...summary(wave(true)));
-    const text = line || (!all.length ? 'Add a verse, and I’ll help you learn it.' : ready.length ? `You have ${plural(ready.length, 'verse')} ready today. Shall we?` : 'You’re all caught up. Want some extra practice?');
-    const choose = what => () => { picking = what; draw(); scrollTo(0, 0); };
-    return page(wave(), caption('Squire', text), box('stack', ...(!all.length ? [button('Add a verse', 'main wide', () => app.go('add'))] : [
-      ready.length && button('Start today’s verses', 'main wide', () => start('Today’s verses', ready)),
-      box('two', button('A playlist', ready.length ? '' : 'main', choose('lists')), button('One verse', ready.length ? '' : 'main', choose('verses'))), box('two', all.length > 2 && button('Quick quiz', '', startQuick), button('My progress', '', () => { const t = report(); draw(t); say(t); }))].filter(Boolean)),
-      all.length ? el('p', ai.note() || ai.voiceNote() || ai.earNote() || 'Squire talks out loud and uses your microphone, with internet.', 'hint center') : ''));
+    if (chat?.state === 'problem') return stuck(chat.why, () => chat.wake(), () => app.go('today'));
+    const text = chat?.why || chat?.line || BLOCKED;
+    if (recap) return page(...summary(text, label), notes());
+    return page(circle(), caption(m === 'paused' && !chat?.line ? 'Squire' : label, text, box('stack', m === 'paused' && chat?.why && chat.line && chat.why !== BLOCKED && el('p', chat.line, 'sub'), m === 'paused' && chat?.line && !chat.why && el('p', LATER, 'sub'), chat?.heard && m === 'thinking' && el('p', `You said: “${chat.heard}”`, 'sub'))), notes());
   }
-  const past = box('past', ...session.past.slice(-2).map(([who, text]) => el('p', `${who}: ${text}`, who === 'You' ? 'mine' : '')));
-  if (state === 'problem') return page(past, wave(), caption('Squire', session.problem), box('stack', button('Try again', 'main wide', () => session.then()), button('Practice without Squire', 'wide', () => { const left = session.list.slice(session.at).map(find).filter(Boolean); finish(); app.begin(left); })));
-  if (state === 'rest') return page(past, wave(), caption('Squire', session.why || 'Paused. Ready when you are.'), box('stack', button('Keep going', 'main wide', () => session.then())));
-  if (state === 'think') return page(past, wave(), caption('Squire', 'One moment…', session.clue && el('p', session.clue, 'clue')), button('Skip', 'wide', () => { you('Skip.'); next(); }));
-  const q = session.q, quote = q?.show && el('p', `“${q.show}”`, 'verse');
-  if (state === 'talk') {
-    const orb = button('', 'orb', cutIn); orb.append(...wave().children); orb.ariaLabel = 'Interrupt Squire';
-    return page(past, orb, caption('Squire is speaking', session.line, box('stack', q?.show && !session.line.includes(q.show) && quote, el('p', 'Tap the circle to jump in.', 'sub'))), box('two', hintsOn() && button('Hint', '', () => hint('')), button('Skip', '', () => { you('Skip.'); next(); })));
-  }
-  if (state === 'ready') {
-    const orb = button('', 'orb mic', () => { session.loud = ''; recite(true); }); orb.innerHTML = MIC; orb.ariaLabel = 'Start listening';
-    return page(past, orb, caption('Your turn', q ? q.title : v.data.ref, box('stack', quote, session.clue && el('p', session.clue, q || session.hints < 3 ? 'clue' : 'verse letters'), el('p', 'Tap the circle when you’re ready to talk.', 'sub'))), box('two', hintsOn() && button('Hint', '', () => hint('')), button('Skip', '', () => { you('Skip.'); next(); })));
-  }
-  if (state === 'listen' && q) return page(past, mic(), caption(hears(), q.title, box('stack', quote, session.clue && el('p', session.clue, 'clue'))), box('two', hintsOn() && button('Hint', '', () => hint()), button('Done', 'main', e => { e.currentTarget.disabled = true; grade(); })));
-  if (state === 'listen') return page(past, mic(), caption(hears(), v.data.ref, session.clue ? el('p', session.clue, session.hints === 3 ? 'verse letters' : 'clue') : el('p', 'Your words stay hidden until you finish.', 'sub')), box('two', hintsOn() && button('Hint', '', () => hint()), button('Done', 'main', e => { e.currentTarget.disabled = true; grade(); })));
-  if (state === 'answer') return page(...answered(v));
-  const { r, said, first, mayCount } = session.result, text = el('p', '', 'verse'), again = () => { retry(); hushAll(); recite(true); };
+  if (state === 'problem') return stuck(session.problem, () => session.then(), () => { const left = session.list.slice(session.at).map(find).filter(Boolean); session = null; chat = fresh(); draw(); app.begin(left); });
+  const v = verse(), q = session.q, quote = q?.show && el('p', `“${q.show}”`, 'verse'), clue = session.clue && el('p', session.clue, !q && session.hints === 3 ? 'verse letters' : 'clue');
+  if (state === 'rest') return page(circle(), caption('Paused', q ? q.title : v?.data.ref || '', box('stack', quote, clue, el('p', session.why || (session.before ? 'I’ve kept what you said. Tap the circle to carry on.' : LATER), 'sub'))));
+  if (state === 'talk') return page(circle(), caption(label, session.line, box('stack', q?.show && !session.line.includes(q.show) && quote, session.hints > 2 && clue)), notes());
+  if (!showing()) return page(circle(), caption(label, q ? q.title : v.data.ref, box('stack', quote, clue, m === 'ready' ? el('p', 'Tap the circle when you’re ready to talk.', 'sub') : m === 'listening' && !clue && !quote && el('p', 'Your words stay hidden until you finish.', 'sub'))));
+  // The result
+  const hint = !m || session.speaking || session.thinking ? '' : m === 'paused' ? session.why || LATER : inRound() ? session.result.mayCount ? 'Say “wait”, “try again” or “you misheard me”.' : 'Say “wait” if you’d like a moment.' : 'Say “try again”, “something else” or “stop”.';
+  const top = box('reaction', circle(true), box('', el('p', label, 'kicker'), el('p', session.thinking ? 'One moment…' : session.line, 'line'))), foot = el('p', hint, 'hint center'); foot.setAttribute('role', 'status');
+  if (q) return page(top, answered(v, q), foot, notes());
+  const { r, said, first } = session.result, text = el('p', '', 'verse');
   for (const p of r.pieces) text.append(p.kind === 'ok' ? p.show : el('span', p.kind === 'extra' ? p.said : p.show, p.kind === 'extra' ? 's-extra' : 's-missed'), ' ');
-  const onward = session.at + 1 < session.list.length ? 'Next verse' : 'Finish', key = box('key', el('span', 'Missed', 'k-missed'), el('span', 'Extra word', 'k-extra')), head = box('split', el('h2', v.data.ref), el('span', `${r.right} of ${plural(r.total, 'word')}`, 'note'));
-  const top = box('reaction', wave(true), el('p', session.thinking ? 'One moment…' : session.line, 'line'));
+  const key = box('key', el('span', 'Missed', 'k-missed'), el('span', 'Extra word', 'k-extra')), head = box('split', el('h2', v.data.ref), el('span', `${r.right} of ${app.plural(r.total, 'word')}`, 'note'));
   page(top, box('card', head, el('p', v.data.version, 'sub'), text, !r.perfect && key, !r.perfect && el('p', `You said: “${said}”`, 'note')),
-    r.perfect ? button(onward, 'main wide', next) : box('two', button('Try again', 'main', again), button(onward, '', next)),
-    mayCount && button('It misheard me, count it anyway', 'link', countIt), el('p', `${first ? 'Saved.' : 'Your first try is the one that’s saved.'} Next review: ${app.when(v.data)}.`, 'hint center'), ...ears());
+    el('p', `${first ? 'Saved.' : 'Your first try is the one that’s saved.'} Next review: ${app.when(v.data)}.`, 'hint center'), foot, notes());
 }
-/* Whether it's listening for what to do next */
-function ears() {
-  const { el, button } = app, p = el('p', session.speaking || session.thinking ? '' : session.micOff ? 'The microphone is off.' : `${session.missedCommand ? `I heard “${session.missedCommand}”.` : 'Listening.'} Say “try again”, “next” or “stop”.`, 'hint center'); p.setAttribute('role', 'status');
-  return [p, ai.note() && el('p', ai.note(), 'hint center'), session.micOff && button('Turn the microphone on', 'link', () => { hushAll(); session.loud = ''; awake(true); choose(true); })];
-}
-const still = () => { const e = app.box('orb small still'); e.append(...Array.from({ length: 6 }, () => app.el('i'))); e.ariaHidden = 'true'; return e; };
 /* The answer to a quick question */
-function answered(v) {
-  const { el, box, button } = app, q = session.q, { ok, said, mayCount } = session.result, orb = still(); if (session.speaking) orb.classList.remove('still');
-  const card = box('card', el('p', ok ? 'Right' : 'The answer', 'kicker'));
+function answered(v, q) {
+  const { el, box } = app, { ok, said } = session.result, card = box('card', el('p', ok ? 'Right' : 'The answer', 'kicker'));
   if (q.kind === 'theme') card.append(el('h2', q.theme), el('p', q.refs.length > 6 ? `${q.refs.slice(0, 6).join(', ')} and ${q.refs.length - 6} more` : andList(q.refs)));
   else { const text = el('p', '', 'verse'); text.append(q.parts[0], ' ', el('strong', q.parts[1]), ' ', q.parts[2]); card.append(el('h2', v.data.ref), el('p', v.data.version, 'sub'), text); }
   if (!ok) card.append(el('p', `You said: “${said}”`, 'note'));
-  return [box('reaction', orb, el('p', session.line, 'line')), card, button(session.at + 1 < session.list.length ? 'Next' : 'Finish', 'main wide', next),
-    mayCount && button('It misheard me, count it anyway', 'link', countIt), ...ears()];
+  return card;
 }
 /* What you did together, after the last verse */
-function summary(orb) {
-  const { el, box, button } = app, { log, done, asked, knew, line, left, name, quick, at } = recap, rows = el('ul', '', 'rows sums'), missed = [...new Set(log.filter(l => !l.good).map(l => l.id))].map(find).filter(Boolean);
-  const top = box('reaction', orb, el('p', line, 'line')); orb.classList.add('still'); top.setAttribute('role', 'status');
+function summary(line, label) {
+  const { el, box } = app, { log, done, asked, knew } = recap, rows = el('ul', '', 'rows sums'), text = box('', el('p', label, 'kicker'), el('p', line, 'line')); if (mode() !== 'talking') text.setAttribute('role', 'status');
   rows.append(...log.map(l => { const li = el('li'); li.append(el('strong', l.ref), el('span', l.note, l.good ? 'good' : 'note')); return li; }));
-  return [top, done > 0 && asked > 0 && el('p', `${knew} of ${asked} quick questions right`, 'sub'), log.length && rows,
-    missed.length && button(`Practice ${missed.length === 1 ? 'the one' : `the ${missed.length}`} that slipped`, 'main wide', () => start('One more time', missed)),
-    left.length && button('Keep going', missed.length ? 'wide' : 'main wide', () => { const more = left.map((id, i) => [find(id), quick?.[at + i]]).filter(([v]) => v); more.length ? start(name, more.map(m => m[0]), quick && more.map(m => m[1])) : (recap = null, draw()); }),
-    button('Back to Squire', missed.length || left.length ? 'wide' : 'main wide', () => { voice.hush(); recap = null; draw(); scrollTo(0, 0); })];
-}
-/* Choosing a playlist or a verse */
-function drawPicker(all) {
-  const { el, box, button, plural } = app, one = picking === 'verses', rows = el('ul', '', 'rows'), none = el('p', '', 'sub'), search = el('input'), label = el('label', 'Find a verse');
-  const row = (name, note, click) => { const li = el('li'), b = button('', '', click), words = el('span', '', 'words'); words.append(el('strong', name), el('span', note, 'note')); b.append(words); li.append(b); return li; };
-  const lists = one ? [] : app.playlists().filter(l => l.verses.length);
-  const fill = () => {
-    const q = search.value.toLowerCase().split(/\s+/).filter(Boolean), hits = all.filter(({ data: d }) => q.every(w => `${d.ref} ${d.version} ${d.text}`.toLowerCase().includes(w)));
-    rows.replaceChildren(...(one ? hits.map(v => row(v.data.ref, `${v.data.version} · next review ${app.when(v.data)}`, () => start('One verse', [v]))) : lists.map(l => row(l.name, plural(l.verses.length, 'verse'), () => start(l.name, l.verses)))));
-    none.textContent = one ? 'No verses match that search.' : 'You don’t have any playlists yet. They fill in by themselves when your verses have themes.'; none.hidden = !!rows.children.length;
-  };
-  search.type = 'search'; search.id = label.htmlFor = 'squirefind'; search.placeholder = 'Reference or any words'; search.autocomplete = 'off'; search.oninput = fill; fill();
-  $('squirebody').className = 'wrap squire picking';
-  $('squirebody').replaceChildren(...[box('split mid', el('h2', one ? 'Which verse?' : 'Which playlist?'), button('Back', '', () => { picking = ''; draw(); })), one && box('', label, search), none, rows].filter(Boolean));
+  return [box('reaction', circle(true), text), done > 0 && asked > 0 && el('p', `${knew} of ${asked} quick questions right`, 'sub'), log.length > 0 && rows, mode() === 'paused' && el('p', LATER, 'hint center')];
 }

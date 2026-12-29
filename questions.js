@@ -21,7 +21,7 @@ function whatNext(v, all) {
     const first = trim(want.split(' ')[0]);
     return { kind: 'next', id: v.id, refs: [v.data.ref], show, want, rest: w.slice(at + 4).join(' '), title: 'What comes after this?', line: `What comes after “${show}”?`,
       hints: [{ say: `The first word is “${first}”.`, show: `First word: ${first}` }, { say: 'Here are the first letters.', show: firstLetters(want) }],
-      parts: [w.slice(0, at + 4).join(' '), want, w.slice(at + 9).join(' ')], answer: 'It’s on your screen now.' };
+      parts: [w.slice(0, at + 4).join(' '), want, w.slice(at + 9).join(' ')], answer: `It’s “${trim(want)}”.` };
   }
 }
 function whereFound(v, all) {

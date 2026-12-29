@@ -11,13 +11,15 @@ const COMMANDS = {
   again: /^(let me |i want to |can i )?(try|do) (it |that |this )?(one )?(again|once more|one more time)$|^(again|once more|one more time)$/,
   count: /^(no )?(it|you) (misheard|mis heard)( me)?( count it( anyway)?)?$|^count it( anyway)?$|^i said it right$/,
   next: /^(next|continue|go on|keep going|move on)( one| verse)?$|^next one$/,
-  skip: /^(skip|pass)( it| this| that)?( one| verse)?$/,
-  stop: /^(stop|quit|end|pause)( it| now| here| squire| (the |this )?session)?$|^(let's|i want to|can we) (stop|quit|end|pause)( now| here)?$/,
-  done: /^(i'm|i am|im) (done|finished)$|^done$/,
+  skip: /^(skip|pass)( it| this| that)?( one| verse)?$|^(let's |can we |i want to )?(do|try) (a different|another) (one|verse)$/,
+  wait: /^(wait|hold on|hang on|pause)( it| now| here| squire| please| a (second|sec|moment|minute))?$|^(just |give me )?(a|one) (second|sec|moment|minute)$|^(let's|can we) pause( now| here)?$/,
+  back: /^(can we |let's )?go back( one| a verse| to the last one)?$|^(the )?(previous|last) (one|verse)( again)?$/,
+  stop: /^(stop|quit|end)( it| now| here| squire| (the |this )?session)?$|^(let's|i want to|can we) (stop|quit|end)( now| here)?$/,
+  done: /^(i'm|i am|im) (all )?(done|finished)$|^(all )?done$|^that'?s (it|all|the end)$/,
   progress: /^how am i doing( this week| today| so far)?$|^(what's |what is |how's |how is )?my progress( this week)?$/,
   meaning: /^(what does|what's|explain|tell me about) (this|that|it|the)( verse)?( mean| meaning| about)?$|^who wrote (this|that|it)( verse)?$/
 };
-const DONE = /\s*\b(i'?m|i am) (done|finished)$/, HINT = /\s*\b(give me |i need |can i have |can i get )?(a |another )?hint$/;
+const DONE = /\s*\b((i'?m|i am) (all )?(done|finished)|that'?s (it|all|the end))$/, HINT = /\s*\b(give me |i need |can i have |can i get )?(a |another )?hint$/;
 const polite = s => plain(s).replace(/^(okay|ok|um|uh|hey|please|squire|yes|yeah)( squire)? (?=.)/, '').replace(/ (please|squire|thanks|thank you)$/, '').replace(/ (please|squire)$/, '');
 
 /* What a short phrase means, or '' */
@@ -25,8 +27,8 @@ export function command(text) { const t = polite(text); return Object.keys(COMMA
 /* While reciting, words that begin the verse are the verse, not a command. "Hint" and "I'm done" also work at the end */
 export function whileReciting(text, verse) {
   const t = plain(text), v = plain(verse), whole = t && !(v + ' ').startsWith(t + ' ') ? command(text) : '';
-  if (['hint', 'skip', 'next', 'stop', 'done', 'repeat', 'progress', 'meaning'].includes(whole)) return { command: whole === 'next' ? 'skip' : whole, text: '' };
-  for (const [name, end] of [['done', DONE], ['hint', HINT]]) if (end.test(polite(text)) && !end.test(v)) return { command: name, text: polite(text).replace(end, '') };
+  if (['hint', 'skip', 'next', 'stop', 'done', 'repeat', 'progress', 'meaning', 'wait', 'back', 'count'].includes(whole)) return { command: whole === 'next' ? 'skip' : whole, text: '' };
+  for (const [name, end] of [['done', DONE], ['hint', HINT]]) if (end.test(polite(text)) && !v.includes(polite(text).match(end)[0].trim())) return { command: name, text: polite(text).replace(end, '') };
   return { command: '', text };
 }
 

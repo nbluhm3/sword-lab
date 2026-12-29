@@ -43,7 +43,14 @@ A backup file holds your verses and notes. Don't upload it to GitHub.
 
 - **Translations.** Type any label you like, such as NKJV or The Message.
 - **Not in Lab.** Syncing, the Us tab and the daily reminder need a Supabase project, so they are hidden. Their code is still here. To try something with them, use a separate Supabase project for Lab and fill in `config.js`. Never use the real Sword project.
-- **Squire's AI.** It's off until you set it up. The steps are in `SETUP.md`, in the `supabase` folder. It only words the reactions and hints, and the app still grades. The verse and what you said go to Google when it's on. Squire can also use an OpenAI voice, chosen in **Settings**. Then the lines Squire says go to OpenAI, and each new one uses a little paid credit. OpenAI can also listen instead of Chrome, which sends it your voice and costs about 2 cents a minute.
+- **Talking with Squire.** Open the **Squire** tab and Squire speaks first. Everything is by voice:
+  - To start: "yes", "today's verses", "the one about peace", "Romans 8:28", a playlist's name, "quiz me", "how am I doing?"
+  - While you recite: "hint", "skip", "wait", "stop", "I'm done". Say the reference after the verse if you like. Squire tells you if it's the wrong one, but only the verse counts.
+  - After a verse: "try again", "go back", "you misheard me", "something else".
+  - With several verses, Squire tells you how you did, says any part you missed, and moves on by itself. With one verse, it asks what you'd like.
+  - The circle is the only control. Tap it to interrupt, pause or carry on. To have Squire wait for a tap first, turn off **Start talking when I open Squire** in **Settings**.
+  - The lines Squire says are in `LINES` and `HELLO` in `squire.js`. Change them freely.
+- **Squire's AI.** It's off until you set it up. The steps are in `SETUP.md`, in the `supabase` folder. It words the reactions and hints, and works out what you'd like when you talk to Squire in your own words, such as "give me an easier one". The app still picks the actual verses from your list, and still grades. When it's on, the verse and what you said go to Google. A request also sends the references, themes and progress of up to 150 verses. Squire can also use an OpenAI voice, chosen in **Settings**. Then the lines Squire says go to OpenAI, including corrections, which can be a whole verse, and each new one uses a little paid credit. OpenAI can also listen instead of Chrome, which sends it your voice and costs about 2 cents a minute.
 - **Nothing is backed up for you.** Lab's verses exist on one device only. Now and then, press **Download a backup** in Settings.
 - **Voice.** With Out loud and Squire, Chrome usually sends your voice to Google to turn it into text.
 - **Themes.** To change which themes are suggested, edit the word lists in `themes.js`.

@@ -33,16 +33,29 @@ async function send(what, wait, sound, whole) {
 }
 /* Asks for one line. Gives back '' if it isn't usable, so Squire says its own */
 async function ask(what) {
-  if (!on()) return '';
-  try {
-    const line = tidyLine(await send(what, WAIT)); slow = 0;
-    if (!fits(line, what)) return '';
-    lately = [...lately, line].slice(-3); return line;
-  } catch (e) {
+  const line = tidyLine(await careful(what, WAIT) || '');
+  if (!line || !fits(line, what)) return '';
+  lately = [...lately, line].slice(-3); return line;
+}
+/* Sends a request, and stops asking for a while after trouble. Gives back null if there's no answer */
+async function careful(what, wait, whole) {
+  if (!on()) return null;
+  try { const got = await send(what, wait, false, whole); slow = 0; return got; }
+  catch (e) {
+    // The relay from before Squire understood requests. Its other work still goes on
+    if (e.reply === 'bad' && what.kind === 'talk') { old = true; return null; }
     // One slow answer is nothing. Two in a row means it's having trouble
-    if (e.code === 'slow' && ++slow < 2) return '';
-    why = e.code === 'slow' ? 'busy' : e.code; slow = 0; restUntil = Date.now() + REST; return '';
+    if (e.code === 'slow' && ++slow < 2) return null;
+    why = e.code === 'slow' ? 'busy' : e.code; slow = 0; restUntil = Date.now() + REST; return null;
   }
+}
+/* What did you ask for? texts: the verses, to make sure the AI doesn't quote them */
+let old = false;
+export async function request(facts, texts) {
+  if (old) return null;
+  const got = await careful({ kind: 'talk', ...facts }, 6000, true); if (!got?.do) return null;
+  const line = tidyLine(String(got.line || '')), said = plain(line), quotes = texts.some(t => { const w = plain(t).split(' '); return w.some((_, i) => i + 4 <= w.length && inside(w.slice(i, i + 4).join(' '), said)); });
+  return { do: String(got.do), verses: Array.isArray(got.verses) ? got.verses.filter(Number.isInteger) : [], line: line.length > 160 || /[\d“”"]/.test(line) || quotes ? '' : line };
 }
 export const reaction = facts => ask({ kind: 'reaction', ...facts, lately });
 export const hint = facts => ask({ kind: facts.word ? 'word' : 'idea', ...facts });

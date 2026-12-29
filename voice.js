@@ -6,6 +6,7 @@ let current;   // the listening in progress, if any
 
 let speaking = 0;   // each new sentence, or hush(), makes older ones stop
 // voice: which one to use, by its ID. rate: how fast, where .95 is normal
+// Gives back false if the phone won't play sound until you tap
 // sound(text): may give back a recording of the line to play instead. begun(kind): called when the sound starts, with recording or device
 export async function say(text, { voice = '', rate = .95, sound, begun } = {}) {
   const me = ++speaking;
@@ -15,6 +16,7 @@ export async function say(text, { voice = '', rate = .95, sound, begun } = {}) {
     if (file && await play(file, rate / .95, () => me === speaking, () => begun?.('recording')) || me !== speaking) return;
   }
   if (!window.speechSynthesis) return;
+  let went = false, refused = false;
   begun?.('device');
   // Long passages are spoken in short pieces, because some browsers go quiet partway through
   for (const part of text.match(/[^.;:!?]+[.;:!?”"’']*\s*/g) || [text]) {
@@ -23,10 +25,12 @@ export async function say(text, { voice = '', rate = .95, sound, begun } = {}) {
       const u = new SpeechSynthesisUtterance(part);
       const v = voices().find(v => v.voiceURI === voice) || best();
       u.lang = v?.lang.replace('_', '-') || 'en-US'; if (v) u.voice = v; u.rate = rate;
+      u.onstart = () => went = true;
       const timer = setTimeout(done, 3000 + part.length * 130 * .95 / rate);   // in case the end is never reported
-      u.onend = u.onerror = () => { clearTimeout(timer); done(); };
+      u.onend = () => { went = true; clearTimeout(timer); done(); }; u.onerror = e => { if (e?.error === 'not-allowed') refused = true; else went = true; clearTimeout(timer); done(); };
       speechSynthesis.speak(u);
     });
+    if (me === speaking && (refused || !went)) { speechSynthesis.cancel(); return false; }
   }
 }
 let player;   // the recording being played, if any
