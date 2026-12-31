@@ -1,7 +1,7 @@
 // Works out what you'd like to do, from an everyday sentence like "let's do the one about peace".
 // Clear requests are handled right here. The AI helps with the rest, and it can only pick from your own verses.
 import { saysRef, mayMishear } from './match.js';
-import { THEMES, themesOf } from './themes.js';
+import { THEMES, themesOf, openThemes } from './themes.js';
 import { STEPS, step, due } from './progress.js';
 import { command } from './talk.js';
 import * as ai from './ai.js';
@@ -34,6 +34,8 @@ function clear(said, { verses, playlists, asking }) {
   if (/^(can we |let's |i want to )?(do |try |practice |go over |review )?(only |just )?(the |those )?(ones|verses|one|verse) (that )?((i|we) (just )?(missed|got wrong|messed up)|slipped)( again)?$|^(the |my )?missed (ones|verses)$/.test(t) && (asking !== undefined || /ones|verses/.test(t))) return { do: 'missed' };
   if (/^((can we |let's )?(do|try|practice)|i want|i'd like|give me|start)? ?(a|one of my|my) playlists?( please)?$/.test(t)) return { do: 'list' };
   if (/^((can we |let's )?(do|try|practice)|i want|i'd like|give me|start)? ?(a|one|a single|a certain|a specific) verse( please)?$/.test(t)) return { do: 'verse' };
+  const time = t.match(/^(yes )?(let's |can we |i want to |i'd like |i have |just )*(do |try |practice |quiz me for |give me |a )*(five|ten|fifteen|twenty|5|10|15|20) minutes?( quiz| of practice)?( please)?$/); if (time) return { do: 'minutes', n: { five: 5, ten: 10, fifteen: 15, twenty: 20 }[time[4]] || +time[4] };
+  if (/^(yes )?(let's |can we |i want to )?(do |try |practice |go over |quiz me on )?(my |the )?(whole|entire|full) list( please)?$|^(let's |can we |i want to )?(do |practice |go over |quiz me on )?(all|all of|every one of) (my verses|the verses|them)( please)?$/.test(t)) return { do: 'all' };
   if (c) return { do: c };
   if (YES.test(t)) return { do: asking === undefined ? 'today' : 'yes' };
   if (!NOT.test(t) && /\b(today's|ready|due) (verses?|ones?|reviews?)\b|^(start |do |let's do )?(my )?reviews?$/.test(t)) return { do: 'today' };
@@ -68,7 +70,7 @@ export async function understand(said, about) {
   const sure = clear(said, about); if (sure) return sure;
   if (ai.on() && said.length <= 300) {
     const list = [...(about.now ? [about.now] : []), ...wise(about.verses.filter(v => v.id !== about.now?.id))].slice(0, LISTED);
-    const got = await ai.request({ said, after: !!about.now, verses: list.map((v, i) => ({ n: i + 1, ref: v.data.ref, level: STEPS[step(v.data) - 1], words: size(v), themes: themesOf(v.data), ready: due(v.data), missed: v.data.slip || '' })) }, list.map(v => v.data.text));
+    const got = await ai.request({ said, after: !!about.now, verses: list.map((v, i) => ({ n: i + 1, ref: v.data.ref, level: STEPS[step(v.data) - 1], words: size(v), themes: openThemes(v.data), ready: due(v.data), missed: v.data.slip || '' })) }, list.map(v => v.data.text));
     if (got) {
       const verses = [...new Set(got.verses)].map(n => list[n - 1]).filter(Boolean).slice(0, MOST);
       if (got.do !== 'practice') return { do: got.do, line: got.line };

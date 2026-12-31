@@ -1,19 +1,18 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="forge">
 <head>
 <meta charset="utf-8">
 <title>Sword Lab</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" media="(prefers-color-scheme: light)" content="#FFFFFF">
-<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#08131F">
+<meta name="theme-color" content="#8f3118">
 <script>
-// Applies the saved light or dark choice before anything is drawn, so the wrong colors never flash
-function setTheme(choice) {
-  var root = document.documentElement, bars = document.querySelectorAll('meta[name=theme-color]'), fixed = choice === 'light' || choice === 'dark';
-  if (fixed) root.setAttribute('data-theme', choice); else root.removeAttribute('data-theme');
-  // The phone's top bar can't read the color list, so these two match --bg-header
-  bars[0].content = choice === 'dark' ? '#08131F' : '#FFFFFF';
-  bars[1].content = choice === 'light' ? '#FFFFFF' : '#08131F';
+// Applies the saved colors before anything is drawn, so the wrong ones never flash
+function setTheme(name) {
+  var bars = { forge: '#8f3118', banner: '#a01c43', sherbet: '#ff9d86', arcade: '#5a2bea' };   // the phone's top bar can't read style.css
+  if (!bars[name]) name = 'forge';
+  document.documentElement.setAttribute('data-theme', name);
+  document.querySelector('meta[name=theme-color]').content = bars[name];
+  return name;
 }
 try { setTheme(localStorage.getItem('swordlab-theme')); } catch (e) {}
 </script>
@@ -21,119 +20,126 @@ try { setTheme(localStorage.getItem('swordlab-theme')); } catch (e) {}
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-180.png">
 <link rel="apple-touch-icon" href="icon-180.png">
-<link rel="stylesheet" crossorigin href="https://fonts.googleapis.com/css2?family=Karla:wght@400;500;700&family=Literata:opsz,wght@7..72,400;7..72,600&display=swap">
+<link rel="stylesheet" crossorigin href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Fredoka:wght@600&family=Grenze:wght@600&family=Lilita+One&family=Young+Serif&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <section class="view" id="view-today">
-  <header>
-    <div class="wrap top">
-      <div>
-        <div class="brand">
-          <svg aria-hidden="true" viewBox="0 0 120 14" preserveAspectRatio="none">
-            <circle cx="4" cy="7" r="3.2" fill="var(--accent)"/>
-            <rect x="7" y="5.4" width="14" height="3.2" rx="1" fill="var(--sword-grip)"/>
-            <rect x="21" y="1" width="3.2" height="12" rx="1.2" fill="var(--accent)"/>
-            <path d="M24.2 4.6 L110 4.6 L119.5 7 L110 9.4 L24.2 9.4 Z" fill="var(--sword-blade)"/>
-            <path d="M27 7 L104 7" stroke="var(--text-secondary)" stroke-width="0.8"/>
-          </svg>
-          <h1>Sword Lab</h1>
-        </div>
-        <p class="sub" id="today"></p>
-      </div>
-      <button class="icon" id="settings" aria-label="Settings" title="Settings">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.2 2.2M16.2 16.2l2.2 2.2M18.4 5.6l-2.2 2.2M7.8 16.2l-2.2 2.2"/></svg>
-      </button>
+  <header class="top">
+    <div class="brand"><strong>Sword Lab</strong>
+      <svg aria-hidden="true" viewBox="0 0 120 14"><g fill="currentColor"><circle cx="4" cy="7" r="3.2"/><rect x="7" y="5.4" width="14" height="3.2" rx="1"/><rect x="21" y="1" width="3.2" height="12" rx="1.2"/><path d="M24.2 4.6H110L119.5 7L110 9.4H24.2Z"/></g></svg>
     </div>
+    <button class="round" id="settings" aria-label="Settings" data-icon="gear"></button>
   </header>
-  <main class="wrap">
-    <div class="stack" id="cheers" hidden></div>
-    <div class="card" id="review"></div>
-    <section id="duebox"><h2 class="label">Due today</h2><ul class="rows" id="duelist"></ul></section>
-    <section class="card" id="week">
-      <div class="split"><h2>This week</h2><span class="sub" id="weekcount"></span></div>
-      <ol id="weekdays"></ol>
-      <p class="sub">Every day you show up counts.</p>
-    </section>
-    <button class="jump" id="memorized"><span class="dot done"></span><span></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
-    <p class="hint syncstate"></p>
-  </main>
+  <div class="stack" id="cheers" hidden></div>
+  <main id="home"></main>
 </section>
 
 <section class="view" id="view-verses" hidden>
-  <header><div class="wrap"><h1>Verses</h1><p class="sub" id="count"></p></div></header>
-  <main class="wrap">
-    <div class="row" id="part" role="group" aria-label="Verses or playlists"></div>
-    <div id="listpart" hidden></div>
+  <header class="top"><h1>Verses</h1><button class="round" id="toadd" aria-label="Add a verse" data-icon="plus"></button></header>
+  <main>
+    <div class="switch" id="part" role="group" aria-label="Verses or playlists"></div>
+    <div class="card" id="waiting" hidden></div>
     <div id="allpart">
-    <div id="find">
-      <label for="search">Find a verse</label>
-      <input id="search" type="search" placeholder="Reference or any words" autocomplete="off">
+      <div class="finder" id="find"><label class="search" data-icon="search" data-size="20"><input id="search" type="search" aria-label="Find a verse" placeholder="Reference or any words" autocomplete="off"></label><button class="round" id="unsearch" aria-label="Clear search" data-icon="close" hidden></button></div>
+      <div class="scroller" id="only" role="group" aria-label="Which verses"></div>
+      <div class="split" id="sortbox"><p id="status" role="status">Opening your verses…</p><select id="sort" class="quiet" aria-label="Sort by"><option value="due">Ready first</option><option value="new">Newest first</option><option value="book">Bible order</option></select></div>
+      <ul class="rows" id="list"></ul>
+      <div id="foundthemes"></div>
     </div>
-    <fieldset id="sortbox"><legend>Sort by</legend><div class="row" id="sort"></div></fieldset>
-    <fieldset id="showbox"><legend>Show</legend><div class="row" id="only"></div></fieldset>
-    <p id="status" role="status">Opening your verses…</p>
-    <ul class="rows" id="list"></ul>
+    <div id="listpart" hidden></div>
+  </main>
+</section>
+
+<section class="view" id="view-quiz" hidden>
+  <h1>How do you want to practice?</h1>
+  <main>
+    <div class="ways">
+      <button class="way" data-tab="squire"><span class="pic" data-knight="76"></span><strong>Squire</strong><span>Out loud, hands free</span></button>
+      <div class="way on"><span class="pic" data-icon="keys" data-size="52"></span><strong>Quiet</strong><span>Tap and type</span></div>
     </div>
+    <h2 id="whattitle">What should we go over?</h2>
+    <div id="bubbles" role="group" aria-labelledby="whattitle"></div>
+    <div id="quizstart"></div>
   </main>
 </section>
 
 <section class="view" id="view-squire" hidden>
-  <header>
-    <div class="wrap who">
-      <span class="avatar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.5 4.5L9 15" stroke="var(--text-primary)"/><path d="M6.500 12.500l5 5M8.500 15.500L5 19" stroke="var(--accent)"/></svg></span>
-      <div><h1>Squire</h1><p class="sub" id="squiresub"></p></div>
-    </div>
-  </header>
-  <main id="squirebody" class="wrap squire"></main>
+  <header class="status" id="squiretop" hidden><div class="split"><strong id="squiresub"></strong><span id="squiretime"></span></div><div class="segs" id="squiresegs"></div></header>
+  <main id="squirebody" class="squire"></main>
+</section>
+
+<section class="view" id="view-progress" hidden>
+  <h1>Your progress</h1>
+  <main id="stats"></main>
 </section>
 
 <section class="view" id="view-add" hidden>
-  <header><div class="wrap"><h1>Add a verse</h1></div></header>
-  <main class="wrap">
-    <div class="card" id="waiting" hidden></div>
-    <div class="card" id="addform"></div>
-    <button class="wide" id="addmany">Add from a photo or list</button>
+  <header class="top"><button class="round" id="closeadd" aria-label="Cancel" data-icon="close"></button></header>
+  <main>
+    <h1>Add a verse</h1>
+    <div id="addform"></div>
+    <button class="link" id="addmany">Add several from a photo or list</button>
   </main>
 </section>
 
 <section class="view" id="view-us" hidden>
-  <header><div class="wrap"><h1>Us</h1></div></header>
-  <main class="wrap">
-    <div id="usbody"></div>
-  </main>
+  <h1>Us</h1>
+  <main><div id="usbody" class="stack"></div></main>
 </section>
 
 <nav id="tabs" aria-label="Main">
-  <button data-tab="today"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/></svg>Today</button>
-  <button data-tab="verses"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h13v17H6.5A2.5 2.5 0 0 1 4 18V5.500A2 2 0 0 1 6 3.500zM4 18a2.5 2.5 0 0 1 2.5-2.500H19"/></svg>Verses</button>
-  <button data-tab="squire"><span class="round"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg></span>Squire</button>
-  <button data-tab="add"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add</button>
-  <button data-tab="us" class="needs-cloud"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M16 4.800a3.5 3.5 0 0 1 0 6.400M18 14.500c2.1.8 3.5 2.8 3.5 5.5"/></svg>Us<i class="badge" hidden></i></button>
+  <button data-tab="today" data-icon="home" data-size="24">Home</button>
+  <button data-tab="verses" data-icon="book" data-size="24">Verses</button>
+  <button data-tab="quiz" data-icon="quiz" data-size="24">Quiz</button>
+  <button data-tab="progress" data-icon="chart" data-size="24">Progress</button>
+  <button data-tab="us" hidden>Us<i class="badge" hidden></i></button>
 </nav>
 
+<dialog id="how" aria-labelledby="howtitle">
+  <div class="bar"><button class="round" data-close aria-label="Back" data-icon="back"></button><h2 id="howtitle"></h2><span></span></div>
+  <div class="page fill">
+    <h1>How do you want to practice?</h1>
+    <button class="bigway" id="howsquire"><span class="pic" data-knight="210" data-full></span><strong>With Squire</strong><span>Out loud and hands free</span></button>
+    <button class="bigway glass" id="howquiet"><span class="pic" data-icon="keys" data-size="60"></span><strong>Quietly</strong><span>Tap and type, no talking</span></button>
+    <p class="center dim" id="hownote">When time is up, you’ll finish the verse you’re on.</p>
+  </div>
+</dialog>
+
+<dialog id="pick" aria-labelledby="picktitle">
+  <div class="bar"><button class="round" data-close aria-label="Cancel" data-icon="close"></button><span></span><span></span></div>
+  <div class="page">
+    <h1 id="picktitle">Pick a verse</h1>
+    <label class="search" data-icon="search" data-size="20"><input id="pickfind" type="search" aria-label="Find a verse" placeholder="Reference or any words" autocomplete="off"></label>
+    <ul class="rows" id="picklist"></ul>
+  </div>
+</dialog>
+
 <dialog id="playlist" aria-labelledby="listtitle">
-  <div class="bar"><button data-close>Back</button><h2 id="listtitle"></h2><span><button id="listedit">Edit</button></span></div>
-  <div class="page" id="listbody"></div>
+  <div class="bar"><button class="round" data-close aria-label="Back" data-icon="back"></button><span></span><button class="pill" id="listedit">Edit</button></div>
+  <div class="page"><h1 id="listtitle"></h1><div class="stack" id="listbody"></div></div>
 </dialog>
 
 <dialog id="listmaker" aria-labelledby="makertitle">
-  <div class="bar"><button data-close>Cancel</button><h2 id="makertitle"></h2><button class="main" id="listsave">Save</button></div>
-  <div class="page">
+  <div class="bar"><button class="round" data-close aria-label="Cancel" data-icon="close"></button><span></span><span></span></div>
+  <div class="page fill">
+    <h1 id="makertitle"></h1>
     <p class="error" id="listerror" role="alert" hidden></p>
-    <div><label for="listname">Name</label><input id="listname" maxlength="60" autocomplete="off" placeholder="Verses for hard days"></div>
-    <div id="sharedbox" class="stack" hidden>
-      <div><label for="listends">End date (optional)</label><input id="listends" type="date"></div>
-      <div><label for="listweek">This week’s verse (optional)</label><select id="listweek"></select><p class="hint">Choose from the verses you tick below. It moves to the next verse every Sunday.</p></div>
+    <div class="card">
+      <div><label for="listname">Name</label><input id="listname" maxlength="60" autocomplete="off" placeholder="Verses for hard days"></div>
+      <div id="sharedbox" class="stack" hidden>
+        <div><label for="listends">End date (optional)</label><input id="listends" type="date"></div>
+        <div><label for="listweek">This week’s verse (optional)</label><select id="listweek"></select><p class="hint">Choose from the verses you tick below. It moves to the next verse every Sunday.</p></div>
+      </div>
+      <label class="search" data-icon="search" data-size="20"><input id="listfind" type="search" aria-label="Find a verse to add" placeholder="Find a verse to add" autocomplete="off"></label>
+      <fieldset aria-label="Verses"><div id="listchoices"></div></fieldset>
     </div>
-    <div><label for="listfind">Find a verse</label><input id="listfind" type="search" autocomplete="off" placeholder="Reference or any words"></div>
-    <fieldset><legend>Verses</legend><p class="hint" id="listpicked" role="status"></p><div id="listchoices"></div></fieldset>
-    <button class="link" id="listdelete">Delete this playlist</button>
+    <div class="foot"><button class="cta" id="listsave" data-end="check"><span><strong>Save playlist</strong><small id="listpicked" role="status"></small></span></button><button class="link" id="listdelete" data-icon="trash" data-size="20">Delete this playlist</button></div>
   </div>
 </dialog>
 
 <dialog id="cheer" aria-labelledby="cheertitle">
-  <div class="bar"><button data-close>Cancel</button><h2 id="cheertitle"></h2><button class="main" id="cheersend">Send</button></div>
+  <div class="bar"><button class="round" data-close aria-label="Cancel" data-icon="close"></button><h2 id="cheertitle"></h2><button class="pill" id="cheersend">Send</button></div>
   <div class="page">
     <p class="error" id="cheererror" role="alert" hidden></p>
     <div class="row" id="cheerpicks" role="group" aria-label="Ready-made cheers"></div>
@@ -142,137 +148,136 @@ try { setTheme(localStorage.getItem('swordlab-theme')); } catch (e) {}
 </dialog>
 
 <dialog id="detail" aria-labelledby="dettitle">
-  <div class="bar"><button data-close>Back</button><h2 id="dettitle"></h2><button id="edit">Edit</button></div>
-  <div class="page" id="detbody"></div>
+  <div class="bar"><button class="round" data-close aria-label="Back" data-icon="back"></button><span></span><button class="pill" id="edit">Edit</button></div>
+  <div class="page fill"><div class="split mid"><h1 id="dettitle"></h1><span class="version" id="detversion"></span></div><div class="stack fill" id="detbody"></div></div>
 </dialog>
 
 <dialog id="editor" aria-labelledby="edtitle">
-  <div class="bar"><button data-close>Cancel</button><h2 id="edtitle">Edit verse</h2><span></span></div>
-  <div class="page"><div id="editform"></div><button class="link" id="delete">Delete this verse</button></div>
+  <div class="bar"><button class="round" data-close aria-label="Cancel" data-icon="close"></button><span></span><span></span></div>
+  <div class="page"><h1 id="edtitle">Edit verse</h1><div id="editform"></div><button class="link" id="delete" data-icon="trash" data-size="20">Delete this verse</button></div>
 </dialog>
 
 <dialog id="many" aria-labelledby="manytitle">
-  <div class="bar"><button data-close>Close</button><h2 id="manytitle">Add several verses</h2><button class="main" id="savemany" disabled>Add</button></div>
-  <div class="page">
-    <details>
-      <summary>How to copy the words from a photo of your cards</summary>
+  <div class="bar"><button class="round" data-close aria-label="Cancel" data-icon="close"></button><span></span><span></span></div>
+  <div class="page fill">
+    <h1 id="manytitle">Add several verses</h1>
+    <div class="card">
+      <div><label for="paste">Paste your verses</label><textarea id="paste" rows="7" placeholder="John 11:35 NKJV&#10;Jesus wept."></textarea><p class="hint">Put each reference on its own line, with its words below.</p></div>
+      <div><label for="manyversion">Version, when a verse doesn’t say</label><input id="manyversion"></div>
+    </div>
+    <details class="pillbox">
+      <summary>How to copy words from a photo</summary>
       <ol>
         <li>Take a photo of a card and open it in Google Photos.</li>
         <li>Press <b>Lens</b>, then select the words and press <b>Copy</b>.</li>
         <li>Come back here, press and hold in the box, and choose <b>Paste</b>.</li>
       </ol>
-      <p>Handwriting is not always read correctly, so check each card below.</p>
+      <p>Handwriting is not always read correctly, so check each verse below.</p>
     </details>
-    <div><label for="manyversion">Translation, when a card doesn’t say</label><input id="manyversion"></div>
-    <div><label for="paste">Paste one card or many</label>
-      <textarea id="paste" rows="7" placeholder="John 11:35 NKJV&#10;Jesus wept."></textarea>
-      <p class="hint">Put each reference on its own line, with its verse below it.</p></div>
-    <p id="found" role="status"></p>
-    <div id="preview"></div>
+    <h2 id="found" role="status"></h2>
+    <div class="stack" id="preview"></div>
+    <div class="foot"><button class="cta" id="savemany" data-end="plus" disabled><span><strong>Add</strong></span></button></div>
   </div>
 </dialog>
 
 <dialog id="quiz" aria-labelledby="qtitle">
-  <div class="bar"><button data-close>Close</button><h2 id="qtitle"></h2><span id="progress"></span></div>
-  <div id="modes" role="group" aria-label="Practice mode" hidden></div>
-  <div class="page" id="stage"></div>
+  <div class="bar"><button class="round" id="quizclose" aria-label="End quiz" data-icon="close"></button><span class="modes"><h2 id="qtitle"></h2><select id="modes" class="quiet" aria-label="Quiz type" hidden></select></span><span id="quiztime"></span></div>
+  <div class="segs" id="quizsegs"></div>
+  <div class="page fill" id="stage"></div>
 </dialog>
 
 <dialog id="panel" aria-labelledby="pantitle">
-  <div class="bar"><button data-close>Close</button><h2 id="pantitle">Settings</h2><span></span></div>
   <div class="page">
-    <section>
-      <h3 id="looktitle">Appearance</h3>
-      <div class="row" id="theme" role="group" aria-labelledby="looktitle"></div>
-      <p class="hint">System matches your phone or computer. This choice is saved on this device only.</p>
-    </section>
-    <section>
-      <h3><label for="defversion">Default translation</label></h3>
-      <input id="defversion">
-      <p class="hint">Fills in the Add screen for you.</p>
-    </section>
-    <section id="installbox" hidden>
-      <h3>Install Sword Lab</h3>
-      <p>Opens full screen from your home screen, and works without internet.</p>
-      <button id="install">Install Sword Lab</button>
-    </section>
-    <section class="needs-cloud">
-      <h3>Daily reminder</h3>
-      <label class="check"><input type="checkbox" id="remind"> Remind me when verses are ready</label>
-      <div id="remindtime"><label for="remindat">Time</label><input id="remindat" type="time" required></div>
-      <p class="error" id="reminderror" role="alert" hidden></p>
-      <p class="hint" id="remindinfo" role="status"></p>
-      <button id="remindtest" hidden>Send a test reminder</button>
-    </section>
-    <section>
-      <h3>Practice</h3>
-      <label class="check"><input type="checkbox" id="going"> Out loud: keep going by itself after a mistake</label>
-    </section>
-    <section>
-      <h3>Squire</h3>
-      <div id="livebox" hidden>
-        <label class="check"><input type="checkbox" id="ailive"> Talk live, like a phone call</label>
-        <p class="hint">Squire finds its own words, you can chat in between verses, and you can talk over each other. The app still picks the verses and checks every word. It needs your Lab code, and may use about 2 to 5 cents of your OpenAI credit a minute. Squire uses the voice below, or Marin if that isn’t an OpenAI voice. If it can’t connect, Squire talks the usual way.</p>
-        <p class="hint" id="livestate" role="status"></p>
-      </div>
-      <label for="squirevoice">Voice</label><select id="squirevoice"></select>
-      <p class="hint" id="novoices" hidden>This device only offers one voice.</p>
-      <p class="hint" id="voiceinfo" hidden>The OpenAI voices are made by AI, not recorded by people. They need your Lab code, and each new line uses a little of your OpenAI credit. This device’s voice takes over if they can’t be reached.</p>
-      <p class="grouptitle" id="speedtitle">Speaking speed</p>
-      <div class="row" id="squirespeed" role="group" aria-labelledby="speedtitle"></div>
+    <div class="split mid"><h1 id="pantitle">Settings</h1><button class="round" data-close aria-label="Close settings" data-icon="close"></button></div>
+
+    <details class="sec" name="settings">
+      <summary><strong>Colors</strong><span id="lookname"></span></summary>
+      <div class="looks" id="theme" role="group" aria-label="Colors"></div>
+      <p class="hint">Changes the whole app right away, Squire included. Saved on this device.</p>
+    </details>
+
+    <details class="sec" name="settings">
+      <summary><strong>Squire</strong><span>Voice, speed and hints</span></summary>
+      <div><label for="squirevoice">Voice</label><select id="squirevoice"></select>
+        <p class="hint" id="novoices" hidden>This device only offers one voice.</p>
+        <p class="hint" id="voiceinfo" hidden>The OpenAI voices are made by AI. They need your Lab code and use a little of your OpenAI credit.</p></div>
       <button id="squiretest" type="button">Hear Squire</button>
       <p class="hint" id="voicestate" role="status"></p>
-      <p class="grouptitle" id="lengthtitle">Session length</p>
-      <div class="row" id="squirelength" role="group" aria-labelledby="lengthtitle"></div>
-      <p class="hint">When time is up, you finish the verse you’re on first. Pauses don’t count.</p>
-      <label class="check"><input type="checkbox" id="allowhints"> Allow hints</label>
-      <label class="check"><input type="checkbox" id="squirestart"> Start talking when I open Squire</label>
-      <p class="hint">When this is off, Squire waits until you tap the circle.</p>
-      <label class="check"><input type="checkbox" id="autolisten"> Start listening as soon as Squire stops talking</label>
+      <div><p class="grouptitle" id="speedtitle">Speaking speed</p><div class="equal" id="squirespeed" role="group" aria-labelledby="speedtitle"></div></div>
+      <div id="livebox" hidden>
+        <label class="check"><span>Talk live, like a phone call</span><input type="checkbox" id="ailive"></label>
+        <p class="hint">Squire finds its own words, and you can talk over each other. The app still picks the verses and checks every word.</p>
+        <p class="hint" id="livestate" role="status"></p>
+      </div>
+      <label class="check"><span>Allow hints</span><input type="checkbox" id="allowhints"></label>
+      <label class="check"><span>Start talking when I open Squire</span><input type="checkbox" id="squirestart"></label>
+      <label class="check"><span>Listen as soon as Squire stops talking</span><input type="checkbox" id="autolisten"></label>
+      <div><label class="check"><span>Let me interrupt by talking</span><input type="checkbox" id="interrupt"></label>
+        <p class="hint">If Squire goes quiet or stops partway, turn this off. You can always tap Squire to jump in.</p></div>
       <div id="earbox" hidden>
-        <label class="check"><input type="checkbox" id="aiear"> Listen with OpenAI instead of Chrome</label>
-        <p class="hint">Uses about 2 cents of your OpenAI credit for each minute Squire listens, and needs your Lab code. Chrome takes over if it can’t be reached.</p>
+        <label class="check"><span>Listen with OpenAI instead of Chrome</span><input type="checkbox" id="aiear"></label>
         <p class="hint" id="earstate" role="status"></p>
       </div>
-      <label class="check"><input type="checkbox" id="interrupt"> Let me interrupt by talking</label>
-      <p class="hint">If Squire goes quiet, stops partway or interrupts itself, turn this off. With an OpenAI voice, or when OpenAI is listening, Squire always finishes first, unless you’re talking live. You can always tap the circle to jump in.</p>
-      <p class="hint">The circle is Squire’s only control. Tap it to interrupt, pause or carry on. Everything else is by voice. Ask “what can I do?” for ideas.</p>
-    </section>
-    <section id="aibox" hidden>
-      <h3>Squire’s AI</h3>
-      <label class="check"><input type="checkbox" id="useai"> Let AI help word Squire’s reactions and hints, and understand what you ask for</label>
-      <label for="aicode">Lab code</label><input id="aicode" type="password" autocomplete="off" maxlength="100">
-      <p class="hint">The code you made up when you set up the AI. It’s saved on this device only.</p>
-      <button id="aicheck" type="button">Check the AI</button>
-      <p class="hint" id="aistate" role="status"></p>
-      <p class="hint">When AI words the reactions and hints, the verse you’re practicing, its themes, how it went and what you said go to OpenAI, and each request uses a tiny bit of your OpenAI credit. OpenAI says it doesn’t train on this and keeps it for up to 30 days. When you ask Squire for something in your own words, what you said goes too, with a list of up to 150 of your verses: their references, themes and progress. Your notes are never sent, and neither are names unless you say them. The app still decides what was right.</p>
-      <p class="hint">If you choose an OpenAI voice, everything Squire says out loud goes to OpenAI, including greetings, references, parts of verses in questions and hints, your progress summary, and corrections. A correction can be the whole verse. The same 30 days and no training apply. Spoken lines are also saved on this device.</p>
-      <p class="hint">If OpenAI is listening, your voice goes to OpenAI while Squire’s microphone is on, along with anything else it picks up nearby. The verse isn’t sent with it, so OpenAI can’t use it to fill in your mistakes. The same 30 days and no training apply. Sword Lab doesn’t record or keep your voice.</p>
-      <p class="hint">When you talk live, the microphone stays on until you pause, finish or leave Squire, even while Squire is talking. Your voice goes to OpenAI, with a list of up to 150 of your verses: their references, themes and progress. The words of a verse go only when Squire has to say them, in a hint, a quiz question, a correction, or when you ask to hear it. If you ask what a verse means, the answer comes from the AI, so it can be wrong.</p>
-    </section>
-    <section class="needs-cloud">
-      <h3>Phone and computer syncing</h3>
-      <p id="syncinfo" role="status"></p>
-      <form id="signin">
+    </details>
+
+    <details class="sec" name="settings">
+      <summary><strong>Practice</strong><span>Quiz length and quiz types</span></summary>
+      <div><p class="grouptitle" id="lengthtitle">Usual quiz length</p><div class="equal" id="squirelength" role="group" aria-labelledby="lengthtitle"></div>
+        <p class="hint">When time is up, you finish the verse you’re on first.</p></div>
+      <p class="grouptitle">Quiet quizzes to use</p>
+      <div id="kinds"></div>
+      <div class="needs-cloud">
+        <label class="check"><span>Remind me when verses are ready</span><input type="checkbox" id="remind"></label>
+        <div id="remindtime"><label for="remindat">Time</label><input id="remindat" type="time" required></div>
+        <p class="error" id="reminderror" role="alert" hidden></p>
+        <p class="hint" id="remindinfo" role="status"></p>
+        <button id="remindtest" hidden>Send a test reminder</button>
+      </div>
+    </details>
+
+    <details class="sec" name="settings" id="aibox" hidden>
+      <summary><strong>AI and cost</strong><span>Lab code and what it costs</span></summary>
+      <div><label class="check"><span>Use AI for Squire</span><input type="checkbox" id="useai"></label>
+        <p class="hint">Helps Squire react, give hints and understand what you ask for.</p></div>
+      <div><label for="aicode">Lab code</label><div class="codeline"><input id="aicode" type="password" autocomplete="off" maxlength="100"><button id="aicheck" type="button">Check it</button></div>
+        <p class="hint" id="aistate" role="status"></p>
+        <p class="hint">The code you made up when you set up the AI. It’s saved on this device only.</p></div>
+      <dl class="costs"><div><dt>Talking live</dt><dd>About 2 to 5¢ a minute</dd></div><div><dt>Listening only</dt><dd>About 2¢ a minute</dd></div><div><dt>Voices and reactions</dt><dd>A tiny bit each time</dd></div></dl>
+      <details class="inner"><summary>What gets sent to OpenAI</summary>
+        <p>When AI words the reactions and hints, the verse you’re practicing, its themes, how it went and what you said go to OpenAI, and each request uses a tiny bit of your OpenAI credit. OpenAI says it doesn’t train on this and keeps it for up to 30 days. When you ask Squire for something in your own words, what you said goes too, with a list of up to 150 of your verses: their references, themes and progress. Your notes are never sent, and neither are names unless you say them. The app still decides what was right.</p>
+        <p>If you choose an OpenAI voice, everything Squire says out loud goes to OpenAI, including greetings, references, parts of verses in questions and hints, your progress summary, and corrections. A correction can be the whole verse. The same 30 days and no training apply. Spoken lines are also saved on this device.</p>
+        <p>If OpenAI is listening, your voice goes to OpenAI while Squire’s microphone is on, along with anything else it picks up nearby. The verse isn’t sent with it, so OpenAI can’t use it to fill in your mistakes. The same 30 days and no training apply. Sword Lab doesn’t record or keep your voice.</p>
+        <p>When you talk live, the microphone stays on until you pause, finish or leave Squire, even while Squire is talking. Your voice goes to OpenAI, with a list of up to 150 of your verses: their references, themes and progress. The words of a verse go only when Squire has to say them, in a hint, a quiz question, a correction, or when you ask to hear it. If you ask what a verse means, the answer comes from the AI, so it can be wrong.</p>
+      </details>
+    </details>
+
+    <details class="sec" name="settings">
+      <summary><strong>Your verses</strong><span>Default version and backups</span></summary>
+      <div><label for="defversion">Version to fill in for you</label><input id="defversion"></div>
+      <div><p class="grouptitle">Backup</p><p class="hint">Your verses are only on this device. A backup is one file with all of them and your progress. A backup from Sword works here too.</p></div>
+      <div class="equal"><button id="export">Download</button><button id="import">Load one</button></div>
+      <input id="file" type="file" accept=".json,application/json" hidden>
+      <div class="needs-cloud stack">
+        <p class="grouptitle">Phone and computer syncing</p>
+        <p class="hint" id="syncinfo" role="status"></p>
+        <form id="signin">
         <label for="email">Email</label><input id="email" type="email" autocomplete="username" required>
         <label for="password">Password</label><input id="password" type="password" autocomplete="current-password" required>
         <p class="error" id="signerror" role="alert" hidden></p>
-        <button class="main">Sign in</button>
+        <button class="strong">Sign in</button>
       </form>
       <div class="row" id="signedin"><button id="syncnow">Sync now</button><button class="link" id="signout">Sign out</button></div>
       <p class="hint syncstate" role="status"></p>
-    </section>
-    <section>
-      <h3>Backup</h3>
-      <p>One file with every verse and your progress. You can also load a backup from Sword here, to try things with your own verses.</p>
-      <div class="row"><button id="export">Download a backup</button><button id="import">Load a backup</button></div>
-      <input id="file" type="file" accept=".json,application/json" hidden>
-    </section>
-    <section>
-      <h3>About</h3>
-      <p>Sword Lab is for trying new ideas. It is separate from Sword: your verses here stay on this device, and nothing you do here changes Sword.</p>
-      <p>In the out loud quiz and with Squire, your browser turns your speech into text. In Chrome, that usually means your voice is sent to Google while you recite. With Squire, you can choose OpenAI instead. Sword Lab does not record or keep it.</p>
-    </section>
+      </div>
+    </details>
+
+    <details class="sec" name="settings">
+      <summary><strong>About Sword Lab</strong><span>Privacy and help</span></summary>
+      <p>Sword Lab is for trying new ideas. It’s separate from Sword, and nothing you do here changes it.</p>
+      <p>Your voice is turned into text by OpenAI or by Chrome, depending on your settings. With Chrome, that usually means it’s sent to Google. Sword Lab doesn’t record or keep it.</p>
+      <p>Squire works by voice. Ask “what can I do?” for ideas.</p>
+      <div id="installbox" hidden><button id="install">Install on this phone</button></div>
+    </details>
   </div>
 </dialog>
 

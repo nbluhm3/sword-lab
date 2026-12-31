@@ -35,9 +35,12 @@ export function suggest(text) {
 // A verse only stores the themes you added or took off yourself, and those always win over the suggestions
 export function themesOf(d) {
   const { add = [], drop = [] } = d.themes || {}, auto = suggest(d.text || '');
-  return THEMES.filter(n => !drop.includes(n) && (add.includes(n) || auto.includes(n)));
+  return [...THEMES.filter(n => !drop.includes(n) && (add.includes(n) || auto.includes(n))), ...add.filter(n => !THEMES.includes(n))];
 }
+// Only the built-in themes. The ones you name yourself are private, so they never go to the AI
+export const openThemes = d => themesOf(d).filter(n => THEMES.includes(n));
 export function setTag(own, name, on) {
   const { add = [], drop = [] } = own || {}, not = list => list.filter(n => n !== name);
+  if (!THEMES.includes(name)) return { add: on ? [...not(add), name] : not(add), drop };   // one of your own
   return on ? { add: [...not(add), name], drop: not(drop) } : { add: not(add), drop: [...not(drop), name] };
 }

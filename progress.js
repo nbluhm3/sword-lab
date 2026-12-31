@@ -37,6 +37,11 @@ export function advice(d) {
   return left > 0 ? `Recall it correctly on ${left} more day${left === 1 ? '' : 's'} to mark it memorized. The last one needs to follow a week’s wait.` : 'One more correct recall after a week’s wait marks it memorized.';
 }
 
+// How often each kind of quiz was used, such as { squire: 4, blanks: 2 }. Counted since the redesign, so older quizzes aren't in it
+export const tally = (d, kind) => ({ ...d.kinds, [kind]: (d.kinds?.[kind] || 0) + 1 });
+// Missed the last time, and it hasn't gone well on a later day yet
+export const slipped = d => !!d.slip && (d.winDay || '') <= d.slip;
+
 // Which kind of practice suits a verse right now. It changes a little from one review to the next.
 export function modeFor(d, canListen) {
   const p = progress(d), n = d.seen || 0, aloud = canListen ? 'voice' : 'type';

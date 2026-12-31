@@ -1,11 +1,12 @@
-// Squire, the voice companion. It's a conversation: Squire speaks first, listens, and keeps a round moving. The circle is the only control.
-// Results count the same way as the Out loud mode. The code decides what was right. The AI may only word things, and the lines here are used without it.
+// Squire, the voice companion. It's a conversation: Squire speaks first, listens, and keeps a round moving. Tapping the knight interrupts, pauses or carries on.
+// Results count the same way as typing a verse. The code decides what was right. The AI may only word things, and the lines here are used without it.
 // Talking live (in Settings) keeps all of that, but Squire finds its own words, and you can chat in between. Each live part here is next to the usual one.
 import { check, place, endRef, phrases, mayMishear } from './match.js';
 import { spoken, firstLetters } from './words.js';
-import { themesOf } from './themes.js';
+import { openThemes } from './themes.js';
+import { knight, segments, clock as minutesLeft } from './look.js';
 import { makeQuiz, judge, andList } from './questions.js';
-import { dayName, known, due, step, STEPS } from './progress.js';
+import { dayName, known, due, step, slipped as slippedLately, STEPS } from './progress.js';
 import * as voice from './voice.js';
 import * as ai from './ai.js';
 import { openBestEar } from './listen.js';
@@ -20,7 +21,9 @@ let app, session = null, chat = null, recap = null, held = null, loaded = false,
 const $ = id => document.getElementById(id);
 // The choices in Settings. They stay on this device, because each phone has its own voices
 export const interrupting = () => app.memory('interrupt') !== 'no';
-const startsTalking = () => app.memory('squirestart') !== 'no', autoListen = () => app.memory('autolisten') !== 'no', hintsOn = () => app.memory('hints') !== 'no', minutes = () => +app.memory('squirelength') || 0;
+const startsTalking = () => app.memory('squirestart') !== 'no', autoListen = () => app.memory('autolisten') !== 'no', hintsOn = () => app.memory('hints') !== 'no', minutes = () => session?.mins ?? usualMinutes();
+/* The usual quiz length, for Squire and quiet quizzes. Five minutes until you choose. 0 is no limit */
+export const usualMinutes = () => { const m = app.memory('squirelength'); return m === null || m === undefined ? 5 : +m || 0; };
 const how = () => ({ voice: app.memory('squirevoice') || '', rate: { slow: .75, fast: 1.2 }[app.memory('squirespeed')] || .95 });
 const say = (text, begun) => voice.say(text, { ...how(), sound: ai.voiceName() ? ai.sound : null, begun });
 function setupChoices() {
@@ -29,7 +32,7 @@ function setupChoices() {
   $('livebox').hidden = !ai.available; $('ailive').checked = ai.liveChosen(); $('ailive').onchange = () => { ai.liveChosen($('ailive').checked); ai.wake(); tellLive(); if (!$('ailive').checked) hangUp(); }; $('settings').addEventListener('click', tellLive);
   tick('squirestart', 'squirestart', startsTalking); tick('interrupt', 'interrupt', interrupting); tick('autolisten', 'autolisten', autoListen); tick('allowhints', 'hints', hintsOn); $('interrupt').disabled = !autoListen();
   app.choices($('squirespeed'), [['slow', 'Slower'], ['', 'Normal'], ['fast', 'Faster']], ['slow', 'fast'].find(s => s === app.memory('squirespeed')) || '', s => app.memory('squirespeed', s));
-  app.choices($('squirelength'), [['5', '5 min'], ['10', '10 min'], ['15', '15 min'], ['', 'Until I stop']], ['5', '10', '15'].find(s => s === app.memory('squirelength')) || '', s => app.memory('squirelength', s));
+  app.choices($('squirelength'), [['5', '5 min'], ['10', '10 min'], ['15', '15 min'], ['', 'No limit']], usualMinutes() ? String(usualMinutes()) : '', s => { app.memory('squirelength', s); app.changed(); });
   const pick = $('squirevoice'), fill = () => {
     const list = voice.voices(), names = {}, chosen = app.memory('squirevoice') || '', made = ai.voiceName();
     pick.replaceChildren(new Option('Automatic', ''), ...list.map(v => { const n = names[v.name] = (names[v.name] || 0) + 1; return new Option(n > 1 ? `${v.name} (${n})` : v.name, v.voiceURI); }));
@@ -49,7 +52,7 @@ function setupChoices() {
   const sample = async () => {
     const tell = t => $('voicestate').textContent = t, line = 'Hi, I’m Squire. Let’s practice together.', began = performance.now(), made = ai.voiceName(); trying = true; tell('');
     if (!made) return say(line);
-    $('aicode').onchange(); ai.forgetWrong(); if (!ai.code()) tell('Type your Lab code under Squire’s AI to use this voice.'); else tell('Asking OpenAI…');
+    $('aicode').onchange(); ai.forgetWrong(); if (!ai.code()) tell('Type your Lab code under AI and cost to use this voice.'); else tell('Asking OpenAI…');
     voice.say(line, { ...how(), sound: t => ai.sound(t, 12000), begun: kind => { if (ai.voiceName() === made && ai.code()) tell(kind === 'recording' ? `Started after ${((performance.now() - began) / 1000).toFixed(1)} seconds.` : ai.voiceNote() || 'OpenAI didn’t answer this time, so this is the device’s voice.'); } });
   };
   pick.onchange = () => { const [, made] = pick.value.split('openai:'); ai.voiceName(made || ''); if (!made) app.memory('squirevoice', pick.value); ai.wake(); newVoice(); tellLive(); sample(); }; $('squiretest').onclick = () => { ai.wake(); sample(); };
@@ -138,7 +141,7 @@ async function wording(asking, state, built) {
   if (me !== turn || !session) return null;
   session.thinking = false; return line || built;
 }
-/* You talked over Squire, or tapped the circle */
+/* You talked over Squire, or tapped Squire */
 function cutIn() {
   if (!session?.speaking) return call?.hush();   // it was only chatting
   session.speaking = false; call?.hush(); voice.hush(); session.after(true);
@@ -175,10 +178,11 @@ function rest(line, then) {
 function quiet() { if (!showing()) return; hushAll(); awake(false); session.speaking = false; session.micOff = true; clock(false); draw(); }
 
 /* ---------- A session ---------- */
-export function quizWith(name, list) { hushAll(); session = held = null; start(name, list); }
-function start(name, list, quick, lead = '') {
+/* mins: how long, if it isn't the usual length */
+export function quizWith(name, list, mins) { hushAll(); session = held = null; start(name, list, null, '', mins); }
+function start(name, list, quick, lead = '', mins = usualMinutes()) {
   hushAll(); recap = chat = held = null;
-  session = { name, list: list.map(v => v.id), at: 0, tried: {}, skipped: [], line: '', before: '', done: 0, right: 0, streak: 0, asked: 0, knew: 0, log: [], quick, lead, lost: 0, silent: 0, began: Date.now(), held: 0 };
+  session = { name, list: list.map(v => v.id), at: 0, tried: {}, skipped: [], line: '', before: '', done: 0, right: 0, streak: 0, asked: 0, knew: 0, log: [], quick, lead, lost: 0, silent: 0, began: Date.now(), held: 0, mins };
   if (navigator.onLine === false) return trouble('network');
   ask();
 }
@@ -233,7 +237,7 @@ function finish(how, up) {
   const did = s.done || s.asked, left = how === 'stop' ? s.list.slice(s.at + (over ? 1 : 0)) : up ? s.list.slice(s.at) : [];
   const missed = [...new Set([...s.log.filter(l => !l.good).map(l => l.id), ...s.skipped])].filter(find);
   if (did) recap = { ...s, left, missed, from: s.list.length - left.length };
-  const lead = s.lead, close = [lead, up ? `That’s ${up} minutes.` : '', did ? ending(s) : ''];
+  const lead = s.lead, close = [lead, up ? up % 1 || up === 1 ? 'That’s our time.' : `That’s ${up} minutes.` : '', did ? ending(s) : ''];
   if (how === 'stop') return bye(close);
   if (!did) return talk([...close, 'That’s the end of the list. Want to do something else?'], 'else');
   if (missed.length && !s.quick) return talk([...close, missed.length === 1 ? 'Want to go over the one that slipped?' : `Want to go over the ${missed.length} that slipped?`], 'missed');
@@ -254,12 +258,12 @@ function recite(tapped) {
     if (q) return whole(t) ? PAUSE.complete : PAUSE.answering;
     const said = split(all(t), v), full = whole(t); return full ? said.right ? PAUSE.complete : PAUSE.reference : said.heard && said.text ? PAUSE.reference : PAUSE.reciting;
   };
-  listen(t => orb?.classList.toggle('heard', !!t), t => {
+  listen(t => { orb?.classList.toggle('heard', !!t); showHeard(); }, t => {
     const c = ask4(t, text), say = chatting();
     if (c.command && c.command !== 'done') return during(c.command, c.text);
     if (say) { session.before = all(ear.last().before); return speak('', recite, 'talk', briefs.aside(q ? '' : v.data.ref, say)); }
     if (all(c.text)) return grade();
-    if (session.nudged) return rest('Tap the circle when you’re ready.');
+    if (session.nudged) return rest('Tap Squire when you’re ready.');
     session.nudged = true; speak(line('patient'), recite, 'talk', briefs.patient);
   }, long);
 }
@@ -306,7 +310,7 @@ async function hint(said = heard()) {
   }
   const v = verse(), d = v.data;
   session.before = `${session.before} ${said}`.trim(); session.helped = true;
-  const p = place(d.text, session.before, opts(v)), begun = !!session.before && p.at > 0, themes = themesOf(d).map(t => t.toLowerCase());
+  const p = place(d.text, session.before, opts(v)), begun = !!session.before && p.at > 0, themes = openThemes(d).map(t => t.toLowerCase());
   if (begun && !p.next) { hushAll(); return grade(); }   // nothing left to hint at
   const facts = { ref: d.ref, text: d.text, themes, begun, at: p.at };
   if (!session.hints && !begun && (themes.length || ai.on() && !call)) {
@@ -345,16 +349,17 @@ async function grade() {
   if (!text.trim()) return speak('I heard the reference. Now the verse, whenever you’re ready.', recite);
   const r = check(v.data.text, text, opts(v)), first = !session.first;
   session.clue = '';
-  // Your first try at a verse is the one that's saved. A hint means it comes back tomorrow, as in the Out loud mode
+  // Your first try at a verse is the one that's saved. A hint means it comes back tomorrow
   if (first) { session.first = session.tried[v.id] = { data: v.data, good: r.perfect && !session.helped }; session.done++; if (session.first.good) session.right++; session.streak = session.first.good ? session.streak + 1 : 0; }
   const memorized = first && await app.record(v.id, session.first.data, session.first.good), slips = r.total - r.right + r.extra;
-  if (first) session?.log.push(session.first.log = { id: v.id, ref: v.data.ref, good: session.first.good, note: memorized ? 'Memorized now' : !r.perfect ? `${app.plural(slips, 'word')} to work on` : session.helped ? 'With a hint' : 'Word for word', memorized });
+  const familiar = first && step(session?.first?.data || v.data) === 1 && step(find(v.id)?.data || v.data) === 2;
+  if (first) session?.log.push(session.first.log = { id: v.id, ref: v.data.ref, good: session.first.good, note: memorized ? 'Memorized now' : familiar ? 'Now Familiar' : !r.perfect ? `${app.plural(slips, 'word')} to work on` : session.helped ? 'With a hint' : 'Word for word', memorized });
   if (me !== turn || !session) return;
   session.result = { r, said, first, mayCount: first && !r.perfect && !session.helped }; session.micOff = false; session.silent = 0;
   const tricky = first && r.perfect && !session.helped && slipped(session.first.data), built = reaction(r, first, session.helped, memorized, tricky);
   const missed = r.pieces.filter(p => p.kind !== 'ok' && p.kind !== 'extra').map(p => p.show), extra = r.pieces.filter(p => p.kind === 'extra').map(p => p.said);
   // In a round, Squire answers at once with its own words. Only this goes to the AI, never your notes, names or playlists
-  const words1 = ai.on() && !live() && !inRound() ? await wording(() => ai.reaction({ ref: v.data.ref, text: v.data.text, themes: themesOf(v.data), perfect: r.perfect, right: r.right, total: r.total, slips, missed, extra, said: text, first, helped: session.helped, memorized: !!memorized, tricky: tricky || '' }), 'result', built) : built;
+  const words1 = ai.on() && !live() && !inRound() ? await wording(() => ai.reaction({ ref: v.data.ref, text: v.data.text, themes: openThemes(v.data), perfect: r.perfect, right: r.right, total: r.total, slips, missed, extra, said: text, first, helped: session.helped, memorized: !!memorized, tricky: tricky || '' }), 'result', built) : built;
   if (words1 === null) return;
   const cheer = first && session.streak > 2 && (session.streak === 3 || session.streak % 5 === 0) ? `That’s ${count(session.streak)} in a row!` : '', reference = named && !namedRight ? `${r.perfect ? 'And that' : 'That'} one is ${v.data.ref}.` : '';
   session.prompt = inRound() ? '' : line(r.perfect ? 'after' : 'retry'); session.asking = r.perfect ? '' : 'again';
@@ -410,7 +415,7 @@ const LINES = {
   bye: ['I’m here whenever you want me.', 'I enjoyed that. See you soon!', 'Have a lovely day!', 'Nice spending time with you.']
 };
 const EXAMPLES = ['You could say “the one about peace”, or “quiz me”.', 'Try something like “an easier one”, or “Romans 8:28”.'];
-const BLOCKED = 'Tap the circle to start.', LATER = 'Tap the circle when you’re ready.';
+const BLOCKED = 'Tap Squire to start.', LATER = 'Tap Squire when you’re ready.';
 const said = {};
 /* Takes turns, so you don't hear the same line twice in a row */
 const line = kind => LINES[kind][said[kind] = ((said[kind] ?? Math.floor(Math.random() * 9)) + 1) % LINES[kind].length];
@@ -452,7 +457,7 @@ function choose(tapped) {
   session.micOff = false; clock(true);
   if (call) { call.listen('chat', interrupting()); whenQuiet(!round ? PAUSE.result : full ? PAUSE.greeting : PAUSE.gap, () => act('')); return draw(); }
   listen(null, t => act(t), t => !t ? !round ? PAUSE.result : full ? PAUSE.greeting : gap() : command(t) ? PAUSE.command : PAUSE.talking);
-  draw();   // after the microphone opens, so the circle shows it's listening
+  draw();   // after the microphone opens, so the screen shows it's listening
 }
 function act(t, c = command(t)) {
   const q = session.q, round = inRound(), more = l => speak(l, choose, session.state), perfect = q || session.result.r.perfect;
@@ -523,7 +528,7 @@ async function talkLine(line, ask, over) {
   over ? pauseChat('', false, again) : tune();
 }
 const bye = lead => talk([lead, line('bye')].flat(), '', true);
-/* The circle was tapped after goodbye */
+/* Squire was tapped after goodbye */
 const again = () => { if (held) return greet(); const n = app.ready().length; if (!app.verses().length) return greet(); recap = null; chat = fresh(); talk(line('what'), n ? 'today' : 'extra'); };
 function tune(tapped) {
   if (live()) return tuneLive(tapped);
@@ -545,9 +550,11 @@ function chatTrouble(code) { hushAll(); awake(false); Object.assign(chat, { stat
 function grant(want) {
   const now = app.ready(), ask = chat.ask, go = want.do === 'yes' ? ask || (now.length ? 'today' : 'extra') : want.do, names = app.playlists().filter(l => l.verses.length).map(l => l.name), all = app.verses();
   if (go !== 'none') chat.lost = 0;
-  const back = held ? 'resume' : ask === 'add' ? 'add' : now.length ? 'today' : all.length ? 'extra' : 'add', begin = (name, list, quick) => start(name, list, quick, want.line || '');
+  const back = held ? 'resume' : ask === 'add' ? 'add' : now.length ? 'today' : all.length ? 'extra' : 'add', begin = (name, list, quick, mins) => start(name, list, quick, want.line || '', mins);
   switch (go) {
     case 'practice': return begin(want.name, want.verses);
+    case 'minutes': { const list = app.timed(want.n); return list.length ? begin(`${want.n} minutes`, list, null, want.n) : talk(HELLO.empty()[1], 'add'); }
+    case 'all': return all.length ? begin('My whole list', wise(all), null, 0) : talk(HELLO.empty()[1], 'add');
     case 'extra': return all.length ? begin('Extra practice', wise(all).slice(0, 5)) : talk(HELLO.empty()[1], 'add');
     case 'more': if (recap?.left.length) { const { left, quick, from, name } = recap, more = left.map((id, i) => [find(id), quick?.[from + i]]).filter(([v]) => v); return more.length ? begin(name, more.map(m => m[0]), quick && more.map(m => m[1])) : grant({ do: 'today' }); }   // falls through
     case 'resume': if (held) { session = held; held = null; chat = recap = null; clock(true); return resume(true); }   // falls through
@@ -674,7 +681,7 @@ function read() {
 /* What the app tells Squire. These are facts and aims, and Squire finds the words */
 const briefs = {
   say: t => `Get this across in your own words, briefly, as part of the conversation. Keep every reference, number and result the same, and say anything in quotation marks exactly: ${t}`,
-  verses: list => `Today is ${new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}. ${list.length ? 'Their verses, by number, as information only. Best known is Memorized, then Familiar, then New:' : 'They have no verses yet.'}\n${list.map((v, i) => [`${i + 1}. ${v.data.ref}`, known(v.data) ? 'Memorized' : STEPS[step(v.data) - 1], `${v.data.text.split(/\s+/).length} words`, themesOf(v.data).join('/'), due(v.data) && 'ready', v.data.slip && `missed ${v.data.slip}`].filter(Boolean).join(', ')).join('\n')}`,
+  verses: list => `Today is ${new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}. ${list.length ? 'Their verses, by number, as information only. Best known is Memorized, then Familiar, then New:' : 'They have no verses yet.'}\n${list.map((v, i) => [`${i + 1}. ${v.data.ref}`, known(v.data) ? 'Memorized' : STEPS[step(v.data) - 1], `${v.data.text.split(/\s+/).length} words`, openThemes(v.data).join('/'), due(v.data) && 'ready', v.data.slip && `missed ${v.data.slip}`].filter(Boolean).join(', ')).join('\n')}`,
   hello: (all, n) => `They just opened the app. ${!all ? 'They have no verses yet, so offer to add the first one.' : n ? `${n} ${n === 1 ? 'verse is' : 'verses are'} ready for review today.` : 'Nothing is due today, so they’re caught up. Extra practice is just for fun.'} Greet them the way a friend would and see what they feel like doing. Keep it short, and don’t list what you can do.`,
   again: ref => `They’re back after leaving partway through ${ref}. Welcome them, and find out if they’d like to pick it up again or do something else. For picking it up, call practice with resume.`,
   returned: 'They paused for a bit, and just tapped to talk again. Say a word or two to show you’re listening. Don’t greet them as if they’re new.',
@@ -696,8 +703,8 @@ const briefs = {
   }
 };
 
-/* ---------- The circle: the only control ---------- */
-const FACES = { talking: '<i></i>'.repeat(6), listening: MIC, thinking: '<b></b>'.repeat(3), paused: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>' };
+/* ---------- Squire himself. Tap him to interrupt, pause or carry on ---------- */
+const FACES = { talking: '<i></i>'.repeat(5), listening: MIC, thinking: '<b></b>'.repeat(3), paused: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>' };
 FACES.ready = MIC;
 function mode() {
   if (!session) return chat?.state === 'listen' && call?.speaking() ? 'talking' : { talk: 'talking', listen: 'listening', think: 'thinking' }[chat?.state] || 'paused';
@@ -707,10 +714,10 @@ function mode() {
   if (session.state === 'ready') return 'ready';
   return showing() && !session.micOff ? ear || call ? 'listening' : 'ready' : 'paused';
 }
-function circle(small) {
-  const m = mode(), start = !session && !chat?.line;
+function circle(small, happy = false) {
+  const m = mode(), start = !session && !chat?.line, look = m + happy;
   if (!orb) { orb = app.button('', '', tap); }
-  if (orb.dataset.mode !== m) { orb.dataset.mode = m; orb.innerHTML = FACES[m]; }
+  if (orb.dataset.look !== look) { orb.dataset.look = look; orb.dataset.mode = m; orb.innerHTML = `${knight(214, { happy })}<span class="face1">${FACES[m]}</span>`; }
   orb.className = `orb ${m}${small ? ' small' : ''}`;
   orb.ariaLabel = { talking: 'Squire is talking. Tap to interrupt', listening: 'Squire is listening. Tap to pause', thinking: 'Squire is thinking. Tap to pause', ready: 'Your turn. Tap to talk', paused: start ? 'Tap to start' : 'Paused. Tap to keep going' }[m];
   return orb;
@@ -732,52 +739,78 @@ function tap() {
 }
 
 /* ---------- The screen ---------- */
-const hears = () => call ? 'Listening live' : ai.hearing() ? 'Listening with OpenAI' : 'Listening';
+const hears = () => call ? 'Listening live' : ai.hearing() ? 'Listening with OpenAI' : 'I’m listening';
+const yours = () => session?.state === 'listen' || session?.state === 'ready' ? `${session.before} ${heard()}`.trim() : '';
+/* What you've said of the verse so far */
+function showHeard() { const p = $('squireheard'); if (p) p.textContent = yours() && yours() + '…'; }
+/* The time left. Pauses don't count */
+let ticker;
+function tick() {
+  const m = session ? minutes() : 0, left = m * 6e4 - ((session?.held || Date.now()) - session?.began), text = !m ? '' : left > 0 ? `${minutesLeft(left)} left` : 'Time’s up';
+  if (text === 'Time’s up' && $('squiretime').textContent.endsWith('left') && session.state === 'listen') { $('squiretime').textContent = text; draw(); }
+  $('squiretime').textContent = text;
+}
+/* Things to tap instead of saying them */
+function ideas() {
+  const { el, box, button } = app, all = app.verses(), lists = app.playlists().filter(l => l.verses.length), ask = want => () => { chat ||= fresh(); grant(want); };
+  const chips = !all.length ? [['Add your first verse', () => app.go('add')]]
+    : chat?.ask === 'list' && lists.length ? lists.slice(0, 9).map(l => [l.name, ask({ do: 'practice', verses: l.verses, name: l.name })])
+    : [held && ['Pick up where we left off', ask({ do: 'resume' })], ['5 minutes', ask({ do: 'minutes', n: 5 })], ['10 minutes', ask({ do: 'minutes', n: 10 })], lists.length && ['A playlist', ask({ do: 'list' })], ['My whole list', ask({ do: 'all' })], all.some(v => slippedLately(v.data)) && ['Ones I missed', ask({ do: 'missed' })]].filter(Boolean);
+  return box('ideas', ...chips.map(([text, click], i) => button(text, i ? 'chip' : 'chip first', click)));
+}
 function draw() {
   if (!app) return;
   const { el, box, button } = app, body = $('squirebody'), focused = document.activeElement === orb && !!orb, state = session?.state || (recap ? 'summary' : chat?.state === 'problem' ? 'problem' : 'talk');
   const page = (...kids) => { body.replaceChildren(...kids.filter(Boolean)); if (focused && orb.isConnected) orb.focus({ preventScroll: true }); };
-  $('squiresub').textContent = session ? `${session.name} · ${session.at + 1} of ${session.list.length}` : 'Your study partner';
-  body.className = `wrap squire ${state}`;
+  $('squiretop').hidden = !session; $('squiresub').textContent = session ? `${session.name} · ${session.at + 1} of ${session.list.length}` : 'Your study partner';
+  if (session) segments($('squiresegs'), session.at + (showing() ? 1 : 0), session.list.length);
+  clearInterval(ticker); tick(); if (session) ticker = setInterval(tick, 1000);
+  body.className = `squire ${state}`;
   const m = mode(), label = { talking: 'Squire is talking', listening: hears(), thinking: 'One moment…', ready: 'Your turn', paused: 'Paused' }[m];
-  // Read out by a screen reader only when Squire isn't already saying it
-  const caption = (label, text, more) => { const e = box('caption', el('p', label, 'kicker'), el('p', text, 'line'), more); if (m !== 'talking') e.setAttribute('role', 'status'); return e; };
-  // Buttons only show when talking can't work
-  const stuck = (text, again, without) => page(circle(), caption('Something’s in the way', text), box('stack', button('Try again', 'main wide', again), button('Practice without Squire', 'wide', without)));
-  if (!canTalk) return stuck('I can’t listen in this browser. Chrome works best.', draw, () => app.go('today'));
+  const head = (title, text, cls) => { const e = box('headline', el('h1', title, cls), text && el('p', text)); if (m !== 'talking') e.setAttribute('role', 'status'); return e; };   // read out by a screen reader only when Squire isn't already saying it
+  const foot = (...kids) => box('foot', ...kids), link = (text, click) => button(text, 'link', click), quietly = () => link('Practice quietly instead', () => app.go('quiz'));
+  // When talking can't work
+  const stuck = (text, again, without) => page(head('Something’s in the way', text), circle(), foot(button('Try again', 'main strong', again), button('Practice without Squire', '', without)));
+  if (!canTalk) return stuck('I can’t listen in this browser. Chrome works best.', draw, () => app.go('quiz'));
   const notes = () => { const n = ai.liveNote() || ai.note() || ai.voiceNote() || ai.earNote(); return n && el('p', n, 'hint center'); };
   if (!session) {
-    if (chat?.state === 'problem') return stuck(chat.why, () => chat.wake(), () => app.go('today'));
-    const text = chat?.why || chat?.line || BLOCKED;
-    if (recap) return page(...summary(text, label), notes());
-    return page(circle(), caption(m === 'paused' && !chat?.line ? 'Squire' : label, text, box('stack', m === 'paused' && chat?.why && chat.line && chat.why !== BLOCKED && el('p', chat.line, 'sub'), m === 'paused' && chat?.line && !chat.why && el('p', LATER, 'sub'), chat?.heard && m === 'thinking' && el('p', `You said: “${chat.heard}”`, 'sub'))), notes());
+    if (chat?.state === 'problem') return stuck(chat.why, () => chat.wake(), () => app.go('quiz'));
+    const sub = m === 'paused' ? chat?.why || (chat?.line ? LATER : BLOCKED) : m === 'thinking' && chat?.heard ? `You said: “${chat.heard}”` : m === 'listening' ? `${hears()}. Tell me, or tap one.` : label;
+    if (recap) return page(...summary(sub), notes());
+    return page(head(chat?.line || 'What should we practice?', sub, 'line'), circle(), box('caption', ideas()), notes(), foot(quietly()));
   }
-  if (state === 'problem') return stuck(session.problem, () => session.then(), () => { const left = session.list.slice(session.at).map(find).filter(Boolean); session = null; chat = fresh(); draw(); app.begin(left); });
-  const v = verse(), q = session.q, quote = q?.show && el('p', `“${q.show}”`, 'verse'), clue = session.clue && el('p', session.clue, !q && session.hints === 3 ? 'verse letters' : 'clue');
-  if (state === 'rest') return page(circle(), caption('Paused', q ? q.title : v?.data.ref || '', box('stack', quote, clue, el('p', session.why || (session.before ? 'I’ve kept what you said. Tap the circle to carry on.' : LATER), 'sub'))));
-  if (state === 'talk') return page(circle(), caption(label, session.line, box('stack', q?.show && !session.line.includes(q.show) && quote, session.hints > 2 && clue)), notes());
-  if (!showing()) return page(circle(), caption(label, q ? q.title : v.data.ref, box('stack', quote, clue, m === 'ready' ? el('p', 'Tap the circle when you’re ready to talk.', 'sub') : m === 'listening' && !clue && !quote && el('p', 'Your words stay hidden until you finish.', 'sub'))));
+  if (state === 'problem') return stuck(session.problem, () => session.then(), () => { const left = session.list.slice(session.at).map(find).filter(Boolean), { name, mins } = session; session = null; chat = fresh(); draw(); app.begin(left, name, mins); });
+  const v = verse(), q = session.q, title = q ? q.title : v?.data.ref || '', quote = q?.show && el('p', `“${q.show}”`, 'verse'), clue = session.clue && el('p', session.clue, !q && session.hints === 3 ? 'verse letters' : 'clue');
+  const mine = () => { const p = el('p', '', 'heard1'), t = yours(); p.id = 'squireheard'; p.textContent = t && t + '…'; return p; };
+  if (state === 'rest') return page(head('Paused', session.why || 'The microphone is off.'), circle(), box('caption', el('p', title, 'line'), quote, clue, el('p', session.before ? 'I’ve kept what you said. Tap Squire to carry on.' : 'Tap Squire to carry on.', 'dim')), foot(link('End and see how I did', () => finish('stop'))));
+  if (state === 'talk') return page(head(title, label), circle(), box('caption', el('p', session.line, 'line'), q?.show && !session.line.includes(q.show) && quote, session.hints > 2 && clue), notes());
+  if (!showing()) {
+    const last = timeUp() && session.list.length > 1, tip = m === 'ready' ? 'Tap Squire when you’re ready to talk.' : 'Say “hint”, “skip” or “stop”. Tap Squire to pause.';
+    return page(head(title, last && m === 'listening' ? 'Finish this one, then we’re done.' : m === 'listening' ? `Your turn. ${hears()}.` : label), circle(), box('caption', quote, clue, mine()), foot(el('p', tip, 'hint')));
+  }
   // The result
-  const hint = !m || session.speaking || session.thinking ? '' : m === 'paused' ? session.why || LATER : inRound() ? session.result.mayCount ? 'Say “wait”, “try again” or “you misheard me”.' : 'Say “wait” if you’d like a moment.' : 'Say “try again”, “something else” or “stop”.';
-  const top = box('reaction', circle(true), box('', el('p', label, 'kicker'), el('p', session.thinking ? 'One moment…' : session.line, 'line'))), foot = el('p', hint, 'hint center'); foot.setAttribute('role', 'status');
-  if (q) return page(top, answered(v, q), foot, notes());
+  const right = q ? session.result.ok : session.result.r.perfect;
+  const hint = session.speaking || session.thinking ? '' : m === 'paused' ? session.why || LATER : inRound() ? session.result.mayCount ? 'Say “wait”, “try again” or “you misheard me”.' : 'Say “wait” if you’d like a moment.' : 'Say “try again”, “something else” or “stop”.';
+  const says = box('caption', el('p', session.thinking ? 'One moment…' : session.line, 'line')), under = foot(el('p', hint, 'hint')); under.setAttribute('role', 'status');
+  if (q) return page(head(title, label), circle(true, right), says, answered(v, q), under, notes());
   const { r, said, first } = session.result, text = el('p', '', 'verse');
   for (const p of r.pieces) text.append(p.kind === 'ok' ? p.show : el('span', p.kind === 'extra' ? p.said : p.show, p.kind === 'extra' ? 's-extra' : 's-missed'), ' ');
-  const key = box('key', el('span', 'Missed', 'k-missed'), el('span', 'Extra word', 'k-extra')), head = box('split', el('h2', v.data.ref), el('span', `${r.right} of ${app.plural(r.total, 'word')}`, 'note'));
-  page(top, box('card', head, el('p', v.data.version, 'sub'), text, !r.perfect && key, !r.perfect && el('p', `You said: “${said}”`, 'note')),
-    el('p', `${first ? 'Saved.' : 'Your first try is the one that’s saved.'} Next review: ${app.when(v.data)}.`, 'hint center'), foot, notes());
+  page(head(v.data.ref, label), circle(true, right), says, box('card', box('split', el('strong', `${r.right} of ${app.plural(r.total, 'word')}`), el('span', v.data.version, 'note')), text, !r.perfect && el('p', `You said: “${said}”`, 'note'),
+    el('p', `${first ? 'Saved.' : 'Your first try is the one that’s saved.'} Next review: ${app.when(v.data)}.`, 'hint')), under, notes());
 }
 /* The answer to a quick question */
 function answered(v, q) {
-  const { el, box } = app, { ok, said } = session.result, card = box('card', el('p', ok ? 'Right' : 'The answer', 'kicker'));
+  const { el, box } = app, { ok, said } = session.result, card = box('card', el('strong', ok ? 'Right' : 'The answer'));
   if (q.kind === 'theme') card.append(el('h2', q.theme), el('p', q.refs.length > 6 ? `${q.refs.slice(0, 6).join(', ')} and ${q.refs.length - 6} more` : andList(q.refs)));
-  else { const text = el('p', '', 'verse'); text.append(q.parts[0], ' ', el('strong', q.parts[1]), ' ', q.parts[2]); card.append(el('h2', v.data.ref), el('p', v.data.version, 'sub'), text); }
+  else { const text = el('p', '', 'verse'); text.append(q.parts[0], ' ', el('strong', q.parts[1]), ' ', q.parts[2]); card.append(box('split', el('h2', v.data.ref), el('span', v.data.version, 'note')), text); }
   if (!ok) card.append(el('p', `You said: “${said}”`, 'note'));
   return card;
 }
-/* What you did together, after the last verse */
-function summary(line, label) {
-  const { el, box } = app, { log, done, asked, knew } = recap, rows = el('ul', '', 'rows sums'), text = box('', el('p', label, 'kicker'), el('p', line, 'line')); if (mode() !== 'talking') text.setAttribute('role', 'status');
+/* What you did together, after the last verse. Squire is still there, so you can talk or tap */
+function summary(sub) {
+  const { el, box, button } = app, { log, done, right, asked, knew, missed, left } = recap, rows = el('ul', '', 'sums'), score = done ? [right, done] : [knew, asked];
   rows.append(...log.map(l => { const li = el('li'); li.append(el('strong', l.ref), el('span', l.note, l.good ? 'good' : 'note')); return li; }));
-  return [box('reaction', circle(true), text), done > 0 && asked > 0 && el('p', `${knew} of ${asked} quick questions right`, 'sub'), log.length > 0 && rows, mode() === 'paused' && el('p', LATER, 'hint center')];
+  const again = done && missed.length ? button(missed.length === 1 ? `Practice ${find(missed[0])?.data.ref} again` : `Practice those ${missed.length} again`, 'strong', () => grant({ do: 'missed' })) : left.length ? button('Keep going', 'strong', () => grant({ do: 'more' })) : '';
+  const head = box('headline', el('h1', score[0] ? `${score[0]} of ${score[1]} right!` : 'Good try!'), el('p', sub)); if (mode() !== 'talking') head.setAttribute('role', 'status');
+  return [head, circle(true, score[0] >= score[1] / 2), box('caption', el('p', chat?.line || '', 'line')), log.length > 0 && box('card', rows), box('foot', again, button('Done for today', 'link', () => app.go('today')))];
 }
