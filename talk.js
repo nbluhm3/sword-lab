@@ -1,4 +1,5 @@
 // Squire's ears: keeps the microphone open through pauses, and understands short commands without any AI.
+import { check } from './match.js';
 const Listener = window.SpeechRecognition || window.webkitSpeechRecognition;
 export const canTalk = !!Listener;
 
@@ -30,6 +31,14 @@ export function whileReciting(text, verse) {
   if (['hint', 'skip', 'next', 'stop', 'done', 'repeat', 'progress', 'meaning', 'wait', 'back', 'count'].includes(whole)) return { command: whole === 'next' ? 'skip' : whole, text: '' };
   for (const [name, end] of [['done', DONE], ['hint', HINT]]) if (end.test(polite(text)) && !v.includes(polite(text).match(end)[0].trim())) return { command: name, text: polite(text).replace(end, '') };
   return { command: '', text };
+}
+
+/* When talking live: is this meant for Squire, and not part of the verse? It has to sound like talk, and hardly match the verse.
+   If in doubt it's the verse, because then it's checked and nothing is given away */
+const TALKING = /^(wait|hey|hi|hello|squire|um|uh|hmm|oh|sorry|okay|ok|so|well|wow|ugh|thanks|thank you|can|could|would|should|what|what's|which|who|how|when|where|why|do you|did|is (that|this|it)|was (that|it)|i don't|i do not|i didn't|i can't|i cannot|i forgot|i forget|i have no|i'm (not|so|stuck|lost|blanking|having|getting)|i keep|i always|i think|i need|i just|i want|i really|i like|i love (this|that)|no idea|let me|let's|actually|hold|tell me|give me|read|remind|this (one|verse)|that (one|verse)|my (mind|brain))\b/;
+export function aside(text, verse) {
+  const t = plain(text), n = t.split(' ').length; if (!t || n < 2 || (' ' + plain(verse) + ' ').includes(` ${t} `)) return false;
+  return (/\?["”’']?\s*$/.test(text) || TALKING.test(t)) && check(verse, text, { aloud: true }).right < n * .5;
 }
 
 /* ---------- Telling your voice from Squire's own ---------- */

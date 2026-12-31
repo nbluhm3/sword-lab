@@ -21,7 +21,7 @@ const NOTES = {
 };
 /* A short note when the AI isn't helping, or '' */
 export const note = () => available && wanted() && code() && Date.now() < restUntil ? NOTES[why] : '';
-export function wake() { restUntil = voiceRest = earRest = 0; why = voiceWhy = ''; slow = voiceSlow = 0; }
+export function wake() { restUntil = voiceRest = earRest = liveRest = 0; why = voiceWhy = ''; slow = voiceSlow = 0; }
 
 async function send(what, wait, sound, whole) {
   const stop = AbortSignal.timeout(wait);
@@ -120,6 +120,24 @@ export const earPass = () => ticket && ticket.until * 1000 - Date.now() > 60000 
 async function getPass() {
   try { const got = await send({ kind: 'listen' }, 12000, false, true); if (!got.pass) throw Object.assign(new Error(), { code: 'busy' }); ticket = got; return got.pass; }
   catch (e) { throw new Error(EAR_NOTES[e.reply] ? e.reply : e.code === 'slow' ? 'busy' : e.code || 'busy'); }
+}
+
+/* ---------- Talking live ----------
+   One open conversation with OpenAI, in live.js. Trouble here means Squire goes back to its usual way of talking */
+export const liveChosen = value => memory('ailive', value === undefined ? undefined : value ? 'yes' : 'no') === 'yes';
+let liveRest = 0, liveWhy = '';
+const LIVE_NOTES = { ...EAR_NOTES, sound: 'This browser couldn’t open a live conversation.', bad: 'The relay in Supabase doesn’t know live conversations yet. Send it again with: supabase functions deploy squire' };
+export const live = () => available && liveChosen() && !!code() && Date.now() >= liveRest && !!navigator.mediaDevices?.getUserMedia && 'RTCPeerConnection' in window;
+export function liveDown(why) { liveWhy = LIVE_NOTES[why] ? why : 'busy'; liveRest = Date.now() + REST; }
+export const liveNote = () => available && liveChosen() ? !code() ? 'Talking live needs your Lab code. Squire is talking the usual way for now.' : Date.now() < liveRest ? LIVE_NOTES[liveWhy].replace('The AI voice', 'Talking live').replace(DEVICE, '') + ' Squire is talking the usual way for now.' : '' : '';
+export async function dial(sdp, speed) {
+  try { const got = await send({ kind: 'call', sdp, voice: voiceName() || 'marin', speed }, 14000, false, true); if (!got.sdp) throw Object.assign(new Error(), { code: 'busy' }); return got.sdp; }
+  catch (e) { throw Object.assign(new Error('no call'), { code: LIVE_NOTES[e.reply] ? e.reply : e.code === 'slow' ? 'busy' : e.code || 'busy' }); }
+}
+/* About what live conversations have cost on this device this month, in dollars. It's worked out from OpenAI's December 2026 prices */
+export function liveCost(more = 0) {
+  const month = new Date().toISOString().slice(0, 7); let kept; try { kept = JSON.parse(memory('livecost')); } catch {}
+  const total = (kept?.month === month ? kept.total : 0) + more; if (more) memory('livecost', JSON.stringify({ month, total })); return total;
 }
 
 /* Gets a line ready before it's needed */

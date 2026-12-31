@@ -210,6 +210,11 @@ try { setTheme(localStorage.getItem('swordlab-theme')); } catch (e) {}
     </section>
     <section>
       <h3>Squire</h3>
+      <div id="livebox" hidden>
+        <label class="check"><input type="checkbox" id="ailive"> Talk live, like a phone call</label>
+        <p class="hint">Squire finds its own words, you can chat in between verses, and you can talk over each other. The app still picks the verses and checks every word. It needs your Lab code, and may use about 2 to 5 cents of your OpenAI credit a minute. Squire uses the voice below, or Marin if that isn’t an OpenAI voice. If it can’t connect, Squire talks the usual way.</p>
+        <p class="hint" id="livestate" role="status"></p>
+      </div>
       <label for="squirevoice">Voice</label><select id="squirevoice"></select>
       <p class="hint" id="novoices" hidden>This device only offers one voice.</p>
       <p class="hint" id="voiceinfo" hidden>The OpenAI voices are made by AI, not recorded by people. They need your Lab code, and each new line uses a little of your OpenAI credit. This device’s voice takes over if they can’t be reached.</p>
@@ -230,7 +235,7 @@ try { setTheme(localStorage.getItem('swordlab-theme')); } catch (e) {}
         <p class="hint" id="earstate" role="status"></p>
       </div>
       <label class="check"><input type="checkbox" id="interrupt"> Let me interrupt by talking</label>
-      <p class="hint">If Squire goes quiet, stops partway or interrupts itself, turn this off. With an OpenAI voice, or when OpenAI is listening, Squire always finishes first. You can always tap the circle to jump in.</p>
+      <p class="hint">If Squire goes quiet, stops partway or interrupts itself, turn this off. With an OpenAI voice, or when OpenAI is listening, Squire always finishes first, unless you’re talking live. You can always tap the circle to jump in.</p>
       <p class="hint">The circle is Squire’s only control. Tap it to interrupt, pause or carry on. Everything else is by voice. Ask “what can I do?” for ideas.</p>
     </section>
     <section id="aibox" hidden>
@@ -243,6 +248,7 @@ try { setTheme(localStorage.getItem('swordlab-theme')); } catch (e) {}
       <p class="hint">When AI words the reactions and hints, the verse you’re practicing, its themes, how it went and what you said go to OpenAI, and each request uses a tiny bit of your OpenAI credit. OpenAI says it doesn’t train on this and keeps it for up to 30 days. When you ask Squire for something in your own words, what you said goes too, with a list of up to 150 of your verses: their references, themes and progress. Your notes are never sent, and neither are names unless you say them. The app still decides what was right.</p>
       <p class="hint">If you choose an OpenAI voice, everything Squire says out loud goes to OpenAI, including greetings, references, parts of verses in questions and hints, your progress summary, and corrections. A correction can be the whole verse. The same 30 days and no training apply. Spoken lines are also saved on this device.</p>
       <p class="hint">If OpenAI is listening, your voice goes to OpenAI while Squire’s microphone is on, along with anything else it picks up nearby. The verse isn’t sent with it, so OpenAI can’t use it to fill in your mistakes. The same 30 days and no training apply. Sword Lab doesn’t record or keep your voice.</p>
+      <p class="hint">When you talk live, the microphone stays on until you pause, finish or leave Squire, even while Squire is talking. Your voice goes to OpenAI, with a list of up to 150 of your verses: their references, themes and progress. The words of a verse go only when Squire has to say them, in a hint, a quiz question, a correction, or when you ask to hear it. If you ask what a verse means, the answer comes from the AI, so it can be wrong.</p>
     </section>
     <section class="needs-cloud">
       <h3>Phone and computer syncing</h3>

@@ -17,7 +17,7 @@ const some = (list, t, name) => { const l = wise(list), one = l.length === 1 || 
 const about = (t, theme) => { const n = theme.toLowerCase(); return new RegExp(`\\b(about|on|around) (the )?${n}\\b`).test(t) || n !== 'love' && n !== 'rest' && new RegExp(`\\b${n} (verses?|ones?|playlist)\\b`).test(t); };
 
 /* A playlist by name, even if a word was misheard. Best match first */
-const named = (t, lists) => {
+export const named = (t, lists) => {
   const heard = t.split(' ').filter(w => !/^(the|my|a|playlist|please|do|one|let's)$/.test(w)), near = (w, g) => w === g || w.length > 3 && !!g && mayMishear(w, g);
   return lists.find(l => has(t, plain(l.name))) || lists.find(l => { const n = plain(l.name).split(' ').filter(w => !/^(the|my|a|playlist)$/.test(w)); return n.length && heard.some((_, i) => n.every((w, k) => near(w, heard[i + k]))); });
 };
