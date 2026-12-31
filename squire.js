@@ -28,15 +28,14 @@ const how = () => ({ voice: app.memory('squirevoice') || '', rate: { slow: .75, 
 const say = (text, begun) => voice.say(text, { ...how(), sound: ai.voiceName() ? ai.sound : null, begun });
 function setupChoices() {
   const tick = (id, key, on) => { const c = $(id); c.checked = on(); c.onchange = () => { app.memory(key, c.checked ? 'yes' : 'no'); $('interrupt').disabled = !autoListen(); }; };
-  const tellLive = () => { const c = ai.liveCost(), v = ai.liveVoice(); $('livestate').textContent = join([ai.liveNote(), ai.liveChosen() && !ai.voiceName() ? 'Talking live can’t use this device’s voice, so it uses Marin, a woman’s voice. Pick an OpenAI voice below to change it.' : '', v ? `The last live conversation used ${ai.titled(v)}.` : '', c >= .005 ? `Talking live has cost about $${c.toFixed(2)} on this device this month.` : '']); };
+  const tellLive = () => { const c = ai.liveCost(), v = ai.liveVoice(); $('livestate').textContent = join([ai.liveNote(), ai.liveChosen() && !ai.voiceName() ? `Talking live can’t use this device’s voice, so it uses ${ai.titled('marin')}, a woman’s voice. To change it, pick any voice from Mary to Paul.` : '', v ? `The last live conversation used ${ai.titled(v)}.` : '', c >= .005 ? `Talking live has cost about $${c.toFixed(2)} on this device this month.` : '']); };
   $('livebox').hidden = !ai.available; $('ailive').checked = ai.liveChosen(); $('ailive').onchange = () => { ai.liveChosen($('ailive').checked); ai.wake(); tellLive(); if (!$('ailive').checked) hangUp(); }; $('settings').addEventListener('click', tellLive);
   tick('squirestart', 'squirestart', startsTalking); tick('interrupt', 'interrupt', interrupting); tick('autolisten', 'autolisten', autoListen); tick('allowhints', 'hints', hintsOn); $('interrupt').disabled = !autoListen();
   app.choices($('squirespeed'), [['slow', 'Slower'], ['', 'Normal'], ['fast', 'Faster']], ['slow', 'fast'].find(s => s === app.memory('squirespeed')) || '', s => app.memory('squirespeed', s));
   app.choices($('squirelength'), [['5', '5 min'], ['10', '10 min'], ['15', '15 min'], ['', 'No limit']], usualMinutes() ? String(usualMinutes()) : '', s => { app.memory('squirelength', s); app.changed(); });
   const pick = $('squirevoice'), fill = () => {
-    const list = voice.voices(), names = {}, chosen = app.memory('squirevoice') || '', made = ai.voiceName();
-    pick.replaceChildren(new Option('Automatic', ''), ...list.map(v => { const n = names[v.name] = (names[v.name] || 0) + 1; return new Option(n > 1 ? `${v.name} (${n})` : v.name, v.voiceURI); }));
-    if (ai.available) pick.prepend(...ai.VOICE_GROUPS.map(([label, names]) => { const g = app.el('optgroup'); g.label = label; g.append(...names.map(n => new Option(ai.titled(n), 'openai:' + n))); return g; }));
+    const list = voice.voices(), chosen = app.memory('squirevoice') || '', made = ai.voiceName(), ours = ai.available ? ai.VOICES.filter(n => ai.VOICE_NAMES[n] || n === made) : [], names = voice.shortNames(list, ours.map(ai.titled));
+    pick.replaceChildren(new Option('Automatic', ''), ...ours.map(n => new Option(ai.titled(n), 'openai:' + n)), ...list.map((v, i) => new Option(names[i], v.voiceURI)));
     pick.value = made ? 'openai:' + made : list.some(v => v.voiceURI === chosen) ? chosen : ''; pick.disabled = !ai.available && list.length < 2; $('novoices').hidden = ai.available || list.length !== 1; $('voiceinfo').hidden = !ai.available;
   };
   $('aibox').hidden = !ai.available; $('useai').checked = ai.wanted(); $('aicode').value = ai.code();

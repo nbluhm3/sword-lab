@@ -49,6 +49,16 @@ export function hush() { speaking++; window.speechSynthesis?.cancel(); player?.p
 
 // The English voices on this device. Some browsers need a moment before they list any
 export const voices = () => (window.speechSynthesis?.getVoices() || []).filter(v => /^en\b/i.test(v.lang.replace('_', '-')));
+/* Just the person's name, such as "Zira" for "Microsoft Zira - English (United States)". Voices with no name get a number. taken: names already in the list */
+export function shortNames(list, taken = []) {
+  const used = {}, kind = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ? 'Phone voice' : 'Computer voice'; let n = 0;
+  return list.map(v => {
+    const name = v.name.replace(/^(Microsoft|Google|Apple) /, '').replace(/ Online\b.*| - .*|\s*\(.*/, '').trim();
+    if (!name || /english|[_\d#]|^en\b/i.test(name)) return `${kind} ${++n}`;
+    used[name] = (used[name] || 0) + 1;
+    return used[name] > 1 ? `${name} ${used[name]}` : taken.includes(name) ? `${name} (device)` : name;
+  });
+}
 // A clearly better voice, when the device says it has one. Otherwise the device decides
 const best = () => voices().find(v => /^en.US/i.test(v.lang) && /natural|neural|premium|enhanced/i.test(v.name));
 
