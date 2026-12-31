@@ -126,7 +126,7 @@ async function getPass() {
    One open conversation with OpenAI, in live.js. Trouble here means Squire goes back to its usual way of talking */
 export const liveChosen = value => memory('ailive', value === undefined ? undefined : value ? 'yes' : 'no') === 'yes';
 let liveRest = 0, liveWhy = '';
-const LIVE_NOTES = { ...EAR_NOTES, sound: 'This browser couldn’t open a live conversation.', bad: 'The relay in Supabase doesn’t know live conversations yet. Send it again with: supabase functions deploy squire' };
+const LIVE_NOTES = { ...EAR_NOTES, sound: 'This browser couldn’t open a live conversation.', unheard: 'OpenAI couldn’t write down what you said.', bad: 'The relay in Supabase doesn’t know live conversations yet. Send it again with: supabase functions deploy squire' };
 export const live = () => available && liveChosen() && !!code() && Date.now() >= liveRest && !!navigator.mediaDevices?.getUserMedia && 'RTCPeerConnection' in window;
 export function liveDown(why) { liveWhy = LIVE_NOTES[why] ? why : 'busy'; liveRest = Date.now() + REST; }
 export const liveNote = () => available && liveChosen() ? !code() ? 'Talking live needs your Lab code. Squire is talking the usual way for now.' : Date.now() < liveRest ? LIVE_NOTES[liveWhy].replace('The AI voice', 'Talking live').replace(DEVICE, '') + ' Squire is talking the usual way for now.' : '' : '';

@@ -146,7 +146,7 @@ function cutIn() {
 /* Opens the microphone, or keeps the one already open, leaving out anything Squire said */
 function listen(onText, onQuiet, wait) {
   const me = turn, mine = t => session.loud ? echoed(t, session.loud) ? '' : withoutEcho(t, session.loud) : t;
-  const hear = raw => { if (me !== turn) return; clearTimeout(timer); const t = mine(raw).trim(); const quiet = () => { if (me !== turn) return; if (ear?.busy?.()) return timer = setTimeout(quiet, 200); onQuiet(t); }; timer = setTimeout(quiet, wait(t)); onText?.(t); };
+  const hear = raw => { if (me !== turn) return; clearTimeout(timer); const t = mine(raw).trim(); timer = setTimeout(() => { if (me === turn) onQuiet(t); }, wait(t)); onText?.(t); };
   session.onText = hear; session.onTrouble = code => { if (me === turn) trouble(code); };
   if (ear) return hear(ear.text());
   session.loud = '';
@@ -249,11 +249,10 @@ function recite(tapped) {
   const v = verse(), q = session.q, all = t => `${session.before} ${t}`.trim(), text = verseWords();
   const whole = t => { if (q) return judge(q, all(t), v.data.also).ok; const p = place(v.data.text, split(all(t), v).text, opts(v)); return p.at === p.total && p.got >= p.total * .85; };
   // After the verse there's a moment for the reference. Saying it means you're finished
-  // Live words arrive a little after you've said them, so the short waits are shorter
-  const soon = ms => call ? ms * .4 : ms, long = t => {
-    if (!t) return PAUSE.silent; if (ask4(t, text).command || chatting()) return soon(PAUSE.command);
-    if (q) return whole(t) ? soon(PAUSE.complete) : PAUSE.answering;
-    const said = split(all(t), v), full = whole(t); return full ? soon(said.right ? PAUSE.complete : PAUSE.reference) : said.heard && said.text ? PAUSE.reference : PAUSE.reciting;
+  const long = t => {
+    if (!t) return PAUSE.silent; if (ask4(t, text).command) return PAUSE.command; if (chatting()) return PAUSE.talking;
+    if (q) return whole(t) ? PAUSE.complete : PAUSE.answering;
+    const said = split(all(t), v), full = whole(t); return full ? said.right ? PAUSE.complete : PAUSE.reference : said.heard && said.text ? PAUSE.reference : PAUSE.reciting;
   };
   listen(t => orb?.classList.toggle('heard', !!t), t => {
     const c = ask4(t, text), say = chatting();

@@ -2,15 +2,17 @@
 // The sound goes straight between this device and OpenAI. This file only runs the call. squire.js decides what happens in it, and what was right.
 import * as ai from './ai.js';
 
-const JOINING = 15000, LAST_WORDS = 5000;   // how long to wait for the call to start, and for the last words of a verse
-// When has someone finished talking? In a chat, OpenAI judges by the words, and Squire answers by itself.
-// While you recite, a short silence only means those words can be written down, and Squire never answers by itself
-const TURNS = {
-  chat: { type: 'semantic_vad', eagerness: 'auto', create_response: true, interrupt_response: true },
-  recite: { type: 'server_vad', threshold: .5, prefix_padding_ms: 300, silence_duration_ms: 800, create_response: false, interrupt_response: true }
+const JOINING = 15000, LAST_WORDS = 4000, BREATH = 1500, UNHEARD = 8000;   // how long to wait for the call to start, and for the last words of a verse. A gap that starts a new stretch of speech. How much talking may go by with no words
+// In a chat, OpenAI judges when you've finished, and Squire answers by itself. Nothing is written down.
+// While you recite, Squire never answers by itself. The words arrive as you say them, and squire.js decides when you've finished.
+// Over a call like this one, OpenAI only writes down words with this model, and it needs turn_detection off. These replace what the relay asked for
+const HEARD = 'One person saying a passage from memory, with long pauses. They may also ask their study partner something. Some words may be wrong, repeated or left out. Write exactly what was said, and don\u2019t correct it.';
+const MODES = {
+  chat: { transcription: null, turn_detection: { type: 'semantic_vad', eagerness: 'auto', create_response: true, interrupt_response: true } },
+  recite: { transcription: { model: 'gpt-live-transcribe', languages: ['en'], prompt: HEARD }, turn_detection: null }
 };
 // Dollars for a million tokens, and for a minute of writing down what was said
-const PRICE = { textIn: .6, textKept: .06, soundIn: 10, soundKept: .3, textOut: 2.4, soundOut: 20, minute: .0045 };
+const PRICE = { textIn: .6, textKept: .06, soundIn: 10, soundKept: .3, textOut: 2.4, soundOut: 20, minute: .017 };
 function cost(u = {}) {
   const i = u.input_token_details || {}, k = i.cached_tokens_details || {}, o = u.output_token_details || {}, n = x => x || 0;
   return ((n(i.text_tokens) - n(k.text_tokens)) * PRICE.textIn + n(k.text_tokens) * PRICE.textKept + (n(i.audio_tokens) - n(k.audio_tokens)) * PRICE.soundIn + n(k.audio_tokens) * PRICE.soundKept + n(o.text_tokens) * PRICE.textOut + n(o.audio_tokens) * PRICE.soundOut) / 1e6;
@@ -20,14 +22,14 @@ function cost(u = {}) {
    onAsk(tool, details): Squire wants the app to do something. onLost(code): the call ended by itself */
 export function startCall({ speed = 1, onTurn, onWords, onAsk, onLost }) {
   let open = true, up = false, pc, channel, stream, mode = '', interrupts = true, began = Date.now();
-  let active = '', playing = '', talking = false, expecting = 0, owed = '', job = null, jobs = 0, ear = null;   // active: the answer being made. playing: the one being heard. owed: a tool waiting for its result
-  const words = new Map(), waiting = new Set(), player = new Audio(); player.autoplay = true;   // words: what Squire said in each answer. waiting: speech still being written down
+  let active = '', playing = '', talking = false, expecting = 0, owed = '', job = null, jobs = 0, ear = null, unread = false, silent = 0, sounds, watching;   // unread: words not yet committed. silent: how long you've talked with no words coming back. active: the answer being made. playing: the one being heard. owed: a tool waiting for its result
+  const words = new Map(), commits = [], old = new Set(), player = new Audio(); player.autoplay = true;   // words: what Squire said in each answer.
   const post = m => { if (up && open) channel.send(JSON.stringify(m)); }, add = item => post({ type: 'conversation.item.create', item });
   const mic = on => stream?.getAudioTracks().forEach(t => t.enabled = on);
-  const busy = () => talking || !!active || !!playing || waiting.size > 0 && mode === 'recite' || Date.now() < expecting;
+  const busy = () => talking || !!active || !!playing || Date.now() < expecting;
   function close() {
     if (!open) return;
-    open = false; stream?.getTracks().forEach(t => t.stop()); player.pause(); player.srcObject = null;
+    open = false; clearInterval(watching); sounds?.close().catch(() => {}); ear?.done?.(); stream?.getTracks().forEach(t => t.stop()); player.pause(); player.srcObject = null;
     try { channel?.close(); pc?.close(); } catch {} settle('lost');
   }
   function lost(code) { if (!open) return; const live = up; close(); if (live) onLost(Date.now() - began > 55 * 60000 ? '' : code); }   // a call can last an hour, and then a new one is fine
@@ -71,24 +73,48 @@ export function startCall({ speed = 1, onTurn, onWords, onAsk, onLost }) {
     go();
   }
 
-  /* ---------- What you say while reciting ---------- */
+  /* ---------- What you say while reciting ----------
+     The words come in one long stretch, until this asks for the final version by "committing" it */
+  function commit(claim) { commits.push(claim || null); unread = false; post({ type: 'input_audio_buffer.commit' }); }
   function listenFor(onText) {
-    const parts = new Map(), list = () => [...parts.values()].map(t => t.trim()).filter(Boolean), text = () => list().join(' ');
-    const me = ear = { parts, onText: () => onText(text()) }, mine = () => ear === me;
+    if (unread) commit();   // words from before belong to whoever was listening then
+    const me = ear = { parts: new Map(), split: 0, at: 0, onText: () => onText(text()) }, mine = () => ear === me, text = () => [...me.parts.values()].join(' ').replace(/\s+/g, ' ').trim();
+    me.text = text; silent = 0;
     return {
-      text, busy: () => mine() && (talking || waiting.size > 0),
+      text,
       // The latest stretch of speech, apart from what came before it
-      last: () => { const l = list(); return { before: l.slice(0, -1).join(' '), now: l.at(-1) || '' }; },
+      last: () => { const t = text(); return { before: t.slice(0, me.split).trim(), now: t.slice(me.split).trim() }; },
       close() { if (mine()) ear = null; },
-      // Waits for the last words. Then Squire forgets the sound of it, so it can only go by what the app says was right
+      // Asks for the final words. Then Squire forgets the sound of it, so it can only go by what the app says was right
       async finish() {
         if (!mine()) return text();
-        mic(false); if (talking) post({ type: 'input_audio_buffer.commit' });
-        const until = Date.now() + LAST_WORDS; while (open && mine() && (talking || waiting.size) && Date.now() < until) await new Promise(r => setTimeout(r, 40));
-        for (const id of parts.keys()) post({ type: 'conversation.item.delete', item_id: id });
-        if (mine()) ear = null; talking = false; waiting.clear(); mic(true); return text();
+        await new Promise(r => setTimeout(r, 150)); if (!mine()) return text();   // the last sound is still on its way
+        mic(false);
+        if (unread) await new Promise(done => { me.done = done; setTimeout(done, LAST_WORDS); commit(me); });
+        if (mine()) ear = null; mic(true); return text();
       }
     };
+  }
+  function committed(id) {
+    const claim = commits.shift(); if (claim === undefined) return;   // OpenAI did this one by itself, in a chat
+    post({ type: 'conversation.item.delete', item_id: id });
+    if (claim) claim.item = id; else { old.add(id); ear?.parts.delete(id); }
+  }
+  function written(id, t, final) {
+    if (old.has(id)) return;
+    const to = ear; if (!to) return; silent = 0;
+    if (final) { if (t.trim()) to.parts.set(id, t); to.done?.(); return; }
+    if (Date.now() - to.at > BREATH) to.split = to.text().length; to.at = Date.now();
+    unread = true; to.parts.set(id, (to.parts.get(id) || '') + t);
+    if (job && playing && interrupts && to.text().split(' ').length > 1) hush();   // you started before Squire was done
+    to.onText();
+  }
+  /* If you're clearly talking and no words come, it's better to say so than to keep you waiting */
+  function watch() {
+    try {
+      const c = sounds = new AudioContext(), look = c.createAnalyser(), wave = new Float32Array(1024); look.fftSize = 1024; c.createMediaStreamSource(stream).connect(look); c.resume().catch(() => {});
+      watching = setInterval(() => { if (mode !== 'recite' || !ear || playing) return; look.getFloatTimeDomainData(wave); if (Math.sqrt(wave.reduce((n, x) => n + x * x, 0) / wave.length) > .04 && (silent += 200) > UNHEARD) lost('unheard'); }, 200);
+    } catch {}
   }
 
   function hear(e) {
@@ -100,12 +126,15 @@ export function startCall({ speed = 1, onTurn, onWords, onAsk, onLost }) {
       case 'output_audio_buffer.stopped': return heardOut(e.response_id, 'done');
       case 'output_audio_buffer.cleared': return heardOut(e.response_id, 'cut');
       case 'input_audio_buffer.speech_started': talking = true; return onTurn('you');
-      case 'input_audio_buffer.speech_stopped': talking = false; if (mode === 'chat') expecting = Date.now() + 3000; return;
-      case 'input_audio_buffer.committed': talking = false; if (ear && mode === 'recite') { waiting.add(e.item_id); ear.parts.set(e.item_id, ''); } return;
-      case 'conversation.item.input_audio_transcription.completed': if (e.usage?.seconds) ai.liveCost(e.usage.seconds / 60 * PRICE.minute); waiting.delete(e.item_id); if (ear?.parts.has(e.item_id)) { ear.parts.set(e.item_id, e.transcript); ear.onText(); } return;
-      case 'conversation.item.input_audio_transcription.failed': waiting.delete(e.item_id); if (ear?.parts.has(e.item_id)) lost('busy'); return;   // words it can't check are never counted against you
+      case 'input_audio_buffer.speech_stopped': talking = false; expecting = Date.now() + 3000; return;
+      case 'input_audio_buffer.committed': talking = false; return committed(e.item_id);
+      case 'conversation.item.input_audio_transcription.delta': return written(e.item_id, e.delta || '');
+      case 'conversation.item.input_audio_transcription.completed': if (e.usage?.seconds) ai.liveCost(e.usage.seconds / 60 * PRICE.minute); return written(e.item_id, e.transcript || '', true);
+      case 'conversation.item.input_audio_transcription.failed': return old.has(e.item_id) || !ear ? undefined : lost('unheard');   // words it can't check are never counted against you
       case 'error': {
         const c = e.error?.code || '';
+        if (c === 'input_audio_buffer_commit_empty') { commits.shift()?.done(); return; }
+        if (e.error?.event_id?.startsWith('mode')) return lost('unheard');   // it wouldn't change how it listens
         if (c === 'conversation_already_has_active_response') { if (job) { job.sent = false; if (!active) setTimeout(go, 250); } return; }   // it was already answering, so it says this next
         if (/credit|spend_limit|usage_limit|quota|billing/.test(`${c} ${e.error?.type}`)) return lost('credit');
         if (e.error?.type === 'server_error') return lost('busy');
@@ -126,7 +155,7 @@ export function startCall({ speed = 1, onTurn, onWords, onAsk, onLost }) {
     pc.onconnectionstatechange = () => { if (pc.connectionState === 'failed') lost('busy'); };
     await pc.setLocalDescription(await pc.createOffer()); still();
     const answer = await ai.dial(pc.localDescription.sdp, speed); still();
-    await pc.setRemoteDescription({ type: 'answer', sdp: answer }); await ready; still(); began = Date.now();
+    await pc.setRemoteDescription({ type: 'answer', sdp: answer }); await ready; still(); began = Date.now(); watch();
   }
   let late; const ready = Promise.race([join(), new Promise((_, no) => late = setTimeout(() => no(Object.assign(new Error('slow'), { code: 'busy' })), JOINING))])
     .catch(e => { const code = open ? e.code || 'sound' : 'closed'; close(); throw Object.assign(new Error('no call'), { code }); }).finally(() => clearTimeout(late));
@@ -140,7 +169,7 @@ export function startCall({ speed = 1, onTurn, onWords, onAsk, onLost }) {
     /* chat: talk freely. recite: you say a verse, and Squire keeps still. interrupt: may you talk over Squire? */
     listen(to, interrupt = true) {
       interrupts = interrupt; mic(interrupt || !playing);
-      if (mode !== to) { mode = to; expecting = 0; post({ type: 'session.update', session: { type: 'realtime', audio: { input: { turn_detection: TURNS[to] } } } }); }
+      if (mode !== to) { mode = to; expecting = 0; talking = unread = false; post({ type: 'input_audio_buffer.clear' }); post({ type: 'session.update', event_id: 'mode-' + ++jobs, session: { type: 'realtime', audio: { input: MODES[to] } } }); }
     }
   };
 }
