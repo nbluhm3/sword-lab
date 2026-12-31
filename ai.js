@@ -70,7 +70,9 @@ export async function check() {
 /* ---------- Squire's voice ----------
    OpenAI speaks the line, and a copy is kept on this device so a repeated line plays at once and costs nothing.
    Trouble here never stops the AI's words, and Squire uses this device's own voice instead */
-export const VOICES = ['marin', 'cedar', 'coral', 'sage', 'ash', 'ballad', 'verse', 'alloy', 'echo', 'shimmer'];   // the first two are the ones OpenAI recommends
+// OpenAI doesn't say which are which, so these groups go by how people describe them. Marin and Cedar are the ones it recommends
+export const VOICE_GROUPS = [['Women’s voices from OpenAI (AI-generated)', ['marin', 'coral', 'sage', 'shimmer']], ['Men’s voices from OpenAI (AI-generated)', ['cedar', 'ash', 'ballad', 'echo', 'verse']], ['In between, from OpenAI (AI-generated)', ['alloy']]];
+export const VOICES = VOICE_GROUPS.flatMap(g => g[1]), titled = name => name[0].toUpperCase() + name.slice(1);
 export const voiceName = value => { const v = memory('aivoice', value) || ''; return available && VOICES.includes(v) ? v : ''; };
 const KEPT = 120, DEVICE = ' Squire is using this device’s voice.', VOICE_NOTES = {
   paused: 'The AI voice can’t be reached. The Supabase project may be paused.' + DEVICE, limit: 'The AI voice has reached today’s limit.' + DEVICE, busy: 'The AI voice is slow right now.' + DEVICE,
@@ -134,6 +136,8 @@ export async function dial(sdp, speed) {
   try { const got = await send({ kind: 'call', sdp, voice: voiceName() || 'marin', speed }, 14000, false, true); if (!got.sdp) throw Object.assign(new Error(), { code: 'busy' }); return got.sdp; }
   catch (e) { throw Object.assign(new Error('no call'), { code: LIVE_NOTES[e.reply] ? e.reply : e.code === 'slow' ? 'busy' : e.code || 'busy' }); }
 }
+/* The voice OpenAI says it used in the last live conversation, for Settings */
+export const liveVoice = value => memory('livevoice', value) || '';
 /* About what live conversations have cost on this device this month, in dollars. It's worked out from OpenAI's December 2026 prices */
 export function liveCost(more = 0) {
   const month = new Date().toISOString().slice(0, 7); let kept; try { kept = JSON.parse(memory('livecost')); } catch {}

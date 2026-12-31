@@ -25,7 +25,7 @@ const how = () => ({ voice: app.memory('squirevoice') || '', rate: { slow: .75, 
 const say = (text, begun) => voice.say(text, { ...how(), sound: ai.voiceName() ? ai.sound : null, begun });
 function setupChoices() {
   const tick = (id, key, on) => { const c = $(id); c.checked = on(); c.onchange = () => { app.memory(key, c.checked ? 'yes' : 'no'); $('interrupt').disabled = !autoListen(); }; };
-  const tellLive = () => { const c = ai.liveCost(); $('livestate').textContent = join([ai.liveNote(), c >= .005 ? `Talking live has cost about $${c.toFixed(2)} on this device this month.` : '']); };
+  const tellLive = () => { const c = ai.liveCost(), v = ai.liveVoice(); $('livestate').textContent = join([ai.liveNote(), ai.liveChosen() && !ai.voiceName() ? 'Talking live can’t use this device’s voice, so it uses Marin, a woman’s voice. Pick an OpenAI voice below to change it.' : '', v ? `The last live conversation used ${ai.titled(v)}.` : '', c >= .005 ? `Talking live has cost about $${c.toFixed(2)} on this device this month.` : '']); };
   $('livebox').hidden = !ai.available; $('ailive').checked = ai.liveChosen(); $('ailive').onchange = () => { ai.liveChosen($('ailive').checked); ai.wake(); tellLive(); if (!$('ailive').checked) hangUp(); }; $('settings').addEventListener('click', tellLive);
   tick('squirestart', 'squirestart', startsTalking); tick('interrupt', 'interrupt', interrupting); tick('autolisten', 'autolisten', autoListen); tick('allowhints', 'hints', hintsOn); $('interrupt').disabled = !autoListen();
   app.choices($('squirespeed'), [['slow', 'Slower'], ['', 'Normal'], ['fast', 'Faster']], ['slow', 'fast'].find(s => s === app.memory('squirespeed')) || '', s => app.memory('squirespeed', s));
@@ -33,7 +33,7 @@ function setupChoices() {
   const pick = $('squirevoice'), fill = () => {
     const list = voice.voices(), names = {}, chosen = app.memory('squirevoice') || '', made = ai.voiceName();
     pick.replaceChildren(new Option('Automatic', ''), ...list.map(v => { const n = names[v.name] = (names[v.name] || 0) + 1; return new Option(n > 1 ? `${v.name} (${n})` : v.name, v.voiceURI); }));
-    if (ai.available) { const g = app.el('optgroup'); g.label = 'AI-generated voices from OpenAI'; g.append(...ai.VOICES.map(n => new Option(n[0].toUpperCase() + n.slice(1), 'openai:' + n))); pick.prepend(g); }
+    if (ai.available) pick.prepend(...ai.VOICE_GROUPS.map(([label, names]) => { const g = app.el('optgroup'); g.label = label; g.append(...names.map(n => new Option(ai.titled(n), 'openai:' + n))); return g; }));
     pick.value = made ? 'openai:' + made : list.some(v => v.voiceURI === chosen) ? chosen : ''; pick.disabled = !ai.available && list.length < 2; $('novoices').hidden = ai.available || list.length !== 1; $('voiceinfo').hidden = !ai.available;
   };
   $('aibox').hidden = !ai.available; $('useai').checked = ai.wanted(); $('aicode').value = ai.code();
@@ -52,7 +52,7 @@ function setupChoices() {
     $('aicode').onchange(); ai.forgetWrong(); if (!ai.code()) tell('Type your Lab code under Squire’s AI to use this voice.'); else tell('Asking OpenAI…');
     voice.say(line, { ...how(), sound: t => ai.sound(t, 12000), begun: kind => { if (ai.voiceName() === made && ai.code()) tell(kind === 'recording' ? `Started after ${((performance.now() - began) / 1000).toFixed(1)} seconds.` : ai.voiceNote() || 'OpenAI didn’t answer this time, so this is the device’s voice.'); } });
   };
-  pick.onchange = () => { const [, made] = pick.value.split('openai:'); ai.voiceName(made || ''); if (!made) app.memory('squirevoice', pick.value); ai.wake(); sample(); }; $('squiretest').onclick = () => { ai.wake(); sample(); };
+  pick.onchange = () => { const [, made] = pick.value.split('openai:'); ai.voiceName(made || ''); if (!made) app.memory('squirevoice', pick.value); ai.wake(); newVoice(); tellLive(); sample(); }; $('squiretest').onclick = () => { ai.wake(); sample(); };
   $('panel').addEventListener('close', () => { if (trying) voice.hush(); trying = false; $('voicestate').textContent = ''; });
 }
 
@@ -582,6 +582,8 @@ function grant(want) {
 const live = () => autoListen() && ai.live(), has = (whole, part) => ` ${bare(whole)} `.includes(` ${bare(part)} `), bare = s => s.toLowerCase().replace(/['’‘]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 let call = null, dialing = null, listed = [];   // listed: the verses Squire knows by number
 function hangUp() { const c = call, d = dialing; call = dialing = null; c?.close(); d?.close(); }
+/* A call keeps the voice it started with, so a new voice needs a new call. It starts when you tap Squire */
+function newVoice() { if (!call && !dialing) return; const why = 'Tap Squire to carry on with the new voice.'; session ? rest(why) : chat ? pauseChat(why) : hangUp(); }
 /* Starts the call. Gives back '' if it worked, or the reason */
 async function dial() {
   const mine = dialing = startCall({

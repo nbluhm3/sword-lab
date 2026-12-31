@@ -119,6 +119,7 @@ export function startCall({ speed = 1, onTurn, onWords, onAsk, onLost }) {
 
   function hear(e) {
     switch (e.type) {
+      case 'session.created': case 'session.updated': { const v = e.session?.audio?.output?.voice; if (typeof v === 'string' && v) ai.liveVoice(v); return; }
       case 'response.created': active = e.response.id; expecting = 0; words.set(active, ''); if (job && e.response.metadata?.job === String(job.n)) job.id = active; return;
       case 'response.output_audio_transcript.delta': words.set(e.response_id, (words.get(e.response_id) || '') + e.delta); return onWords(words.get(e.response_id).trim());
       case 'response.done': return answered(e.response);
