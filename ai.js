@@ -15,7 +15,9 @@ const NOTES = {
   limit: 'Squire’s AI has reached its limit for now, so it’s using its built-in lines.',
   busy: 'Squire’s AI is busy, so it’s using its built-in lines for a few minutes.',
   code: 'Squire’s AI didn’t accept the Lab code. Check it in Settings.',
-  setup: 'Squire’s AI isn’t fully set up yet. The README has the steps.'
+  setup: 'Squire’s AI isn’t fully set up yet. The steps are in SETUP.md.',
+  voicekey: 'OpenAI didn’t accept the key, or there isn’t one yet. Check the OPENAI_API_KEY secret in Supabase. Squire is using its built-in lines.',
+  credit: 'OpenAI says your credits ran out or your spending limit was reached, so Squire is using its built-in lines.'
 };
 /* A short note when the AI isn't helping, or '' */
 export const note = () => available && wanted() && code() && Date.now() < restUntil ? NOTES[why] : '';
