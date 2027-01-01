@@ -64,22 +64,36 @@ export function interrupts(heard, line) {
   return yours.length >= 3 || yours.length > 0 && !!command(rest);
 }
 
+/* Notices when you're talking but no words come back. Give it the loudness of each bit of sound and how long it lasted.
+   Talking has small gaps and a steady noise doesn't, so each bit is compared with the quietest moment of the last three seconds. Says true once you've talked for too long with no words */
+export function unheard(limit = 5000) {
+  const recent = []; let talked = 0;
+  return {
+    words() { talked = 0; },
+    sound(level, ms) { recent.push(level); if (recent.length * ms > 3000) recent.shift(); talked = level > Math.max(.012, Math.min(...recent) * 3) ? talked + ms : Math.max(0, talked - ms / 4); return talked > limit; }
+  };
+}
+export const loudness = wave => Math.sqrt(wave.reduce((n, x) => n + x * x, 0) / (wave.length || 1));
+
 /* ---------- The microphone ---------- */
+const FROZEN = 12000;   // Chrome always reports something sooner than this, even in silence. If it doesn't, it's stuck
 // onText(everything heard so far) runs as you speak. onTrouble(code) runs once if listening can't go on.
 // Phones stop listening after a pause, so this quietly starts again until close() or finish().
 export function openEar({ onText, onTrouble }) {
-  let said = '', now = '', open = true, rec, quick = 0, again, ended;
+  let said = '', now = '', open = true, rec, quick = 0, again, ended, stuck;
   const text = () => (said + ' ' + now).trim();
-  const over = () => { open = false; clearTimeout(again); ended?.(text()); ended = null; };
+  const over = () => { open = false; clearTimeout(again); clearTimeout(stuck); ended?.(text()); ended = null; };
   function boot() {
     if (!open || ended) return;
     const mine = rec = new Listener(), began = Date.now(); let trouble;
     mine.lang = 'en-US'; mine.interimResults = true; mine.continuous = false;
-    mine.onresult = e => { if (mine !== rec || !open) return; now = [...e.results].map(r => r[0].transcript).join(' '); quick = 0; onText(text()); };
+    const alive = () => { clearTimeout(stuck); if (mine === rec && open) stuck = setTimeout(() => { const end = mine.onend; try { mine.abort(); } catch {} end?.(); }, FROZEN); };
+    mine.onstart = mine.onspeechstart = alive; alive();
+    mine.onresult = e => { if (mine !== rec || !open) return; alive(); now = [...e.results].map(r => r[0].transcript).join(' '); quick = 0; onText(text()); };
     mine.onerror = e => { if (!['no-speech', 'aborted'].includes(e.error)) trouble = e.error; };
     mine.onend = () => {
       if (mine !== rec) return;
-      mine.onend = mine.onresult = null; said = text(); now = '';
+      clearTimeout(stuck); mine.onend = mine.onresult = mine.onstart = mine.onspeechstart = null; said = text(); now = '';
       if (!open || ended) return over();
       quick = Date.now() - began < 400 ? quick + 1 : 0;
       if (trouble || quick > 8) { over(); return onTrouble(trouble || 'stopped'); }
@@ -90,7 +104,7 @@ export function openEar({ onText, onTrouble }) {
   boot();
   return {
     text,
-    close() { open = false; clearTimeout(again); ended = null; try { rec?.abort(); } catch {} },
+    close() { open = false; clearTimeout(again); clearTimeout(stuck); ended = null; try { rec?.abort(); } catch {} },
     // Waits for the last words to arrive, but never more than three seconds, since some phones don't say they stopped
     finish: () => new Promise(done => {
       if (!open) return done(text());

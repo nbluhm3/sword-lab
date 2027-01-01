@@ -95,7 +95,7 @@ const opts = v => ({ aloud: true, ref: v.data.ref, also: v.data.also || [] });
 const join = parts => parts.filter(Boolean).join(' ');
 
 /* ---------- Taking turns ---------- */
-function hushAll() { turn++; if (session) session.thinking = false; clearTimeout(timer); ear?.close(); ear = null; voice.hush(); call?.hush(); }
+function hushAll() { turn++; if (session) session.thinking = session.opening = false; clearTimeout(timer); ear?.close(); ear = null; voice.hush(); call?.hush(); }
 function awake(on) {   // keeps the screen on while you talk together
   if (!on) hangUp();   // a live conversation ends too, so it never listens or costs anything while you're away
   if (!on) { lock?.then(l => l?.release()).catch(() => {}); lock = null; }
@@ -153,9 +153,15 @@ function listen(onText, onQuiet, wait) {
   if (ear) return hear(ear.text());
   session.loud = '';
   if (call) { call.listen('recite', interrupting()); ear = call.listenFor(t => { if (me === turn) session?.onText(t); }); return hear(''); }
-  ear = openBestEar({ onText: t => { if (me === turn) session?.onText(t); }, onTrouble: code => { if (me === turn) { ear = null; trouble(code); } }, onSwitch: () => { if (me === turn) draw(); } });
-  hear('');
+  // The screen only says it's your turn once the microphone is really on
+  session.opening = ai.hearing(); const on = () => { if (me !== turn || !session?.opening) return; session.opening = false; draw(); };
+  ear = openBestEar({ onText: t => { if (me === turn) session?.onText(t); }, onReady: on, onTrouble: code => { if (me === turn) { ear = null; trouble(code); } }, onSwitch: code => {
+    if (me !== turn) return; session.opening = false; if (code !== 'unheard') return draw();
+    session.before = `${session.before} ${heard()}`.trim(); speak(MISSED + (session.before ? 'Carry on from where you were.' : 'Could you say that again?'), recite);
+  } });
+  hear(''); draw();
 }
+const MISSED = 'Sorry, I missed what you said. ';
 const problem = code => code === 'stopped' ? 'Listening keeps stopping on this device.' : app.trouble({ message: code });
 function trouble(code) { hushAll(); awake(false); session.problem = problem(code); session.then = resume; to('problem'); }
 /* back: you left and came back, so Squire says where you are */
@@ -605,9 +611,12 @@ async function dial() {
 /* The call ended by itself. Squire carries on from the same place */
 function dropped(code) {
   if (code) ai.liveDown(code); call = null; const going = session ? !session.micOff && !['rest', 'problem', 'ready'].includes(session.state) : chat && ['talk', 'listen', 'think'].includes(chat.state);
-  if (!going) return; hushAll();
+  if (!going) return; if (session?.state === 'listen') session.before = `${session.before} ${heard()}`.trim();   // what you'd said so far is kept
+  hushAll();
   if (!session) return greet();
-  session.speaking = false; showing() ? choose(true) : resume(true);
+  session.speaking = false; if (showing()) return choose(true);
+  if (code !== 'unheard' || !session.heardYou) return resume(true);
+  awake(true); speak(MISSED + (session.before ? 'Carry on from where you were.' : 'Could you say that again?'), recite);
 }
 let heardTurn = null;
 /* What Squire is really saying, on the screen as it's said */
@@ -708,7 +717,7 @@ FACES.ready = MIC;
 function mode() {
   if (!session) return chat?.state === 'listen' && call?.speaking() ? 'talking' : { talk: 'talking', listen: 'listening', think: 'thinking' }[chat?.state] || 'paused';
   if (session.speaking || showing() && call?.speaking()) return 'talking';
-  if (session.thinking || session.state === 'think') return 'thinking';
+  if (session.thinking || session.opening || session.state === 'think') return 'thinking';
   if (session.state === 'listen') return 'listening';
   if (session.state === 'ready') return 'ready';
   return showing() && !session.micOff ? ear || call ? 'listening' : 'ready' : 'paused';

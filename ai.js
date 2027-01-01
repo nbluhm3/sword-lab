@@ -114,7 +114,7 @@ export async function sound(text, patience = 5000) {
    The relay gives a pass that works for ten minutes. It's kept in memory only. Trouble here means Chrome listens instead */
 export const earChosen = value => memory('aiear', value === undefined ? undefined : value ? 'yes' : 'no') === 'yes';
 let earRest = 0, earWhy = '', ticket = null;
-const EAR_NOTES = { ...VOICE_NOTES, differs: '', sound: 'This browser couldn’t send the microphone to OpenAI.', bad: 'The relay in Supabase doesn’t know how to listen yet. Send it again with: supabase functions deploy squire' };
+const EAR_NOTES = { ...VOICE_NOTES, differs: '', unheard: 'OpenAI couldn’t write down what you said.', sound: 'This browser couldn’t send the microphone to OpenAI.', bad: 'The relay in Supabase doesn’t know how to listen yet. Send it again with: supabase functions deploy squire' };
 export const hearing = () => available && earChosen() && !!code() && Date.now() >= earRest && !!navigator.mediaDevices?.getUserMedia && 'AudioWorkletNode' in window;
 export function deaf(why) { ticket = null; earWhy = EAR_NOTES[why] ? why : 'busy'; earRest = Date.now() + REST; }
 export const earNote = () => available && earChosen() ? !code() ? 'Listening with OpenAI needs your Lab code. Chrome is listening for now.' : Date.now() < earRest ? EAR_NOTES[earWhy].replace('The AI voice', 'Listening with OpenAI').replace(DEVICE, '') + ' Chrome is listening for now.' : '' : '';
@@ -130,7 +130,7 @@ async function getPass() {
    One open conversation with OpenAI, in live.js. Trouble here means Squire goes back to its usual way of talking */
 export const liveChosen = value => memory('ailive', value === undefined ? undefined : value ? 'yes' : 'no') === 'yes';
 let liveRest = 0, liveWhy = '';
-const LIVE_NOTES = { ...EAR_NOTES, sound: 'This browser couldn’t open a live conversation.', unheard: 'OpenAI couldn’t write down what you said.', bad: 'The relay in Supabase doesn’t know live conversations yet. Send it again with: supabase functions deploy squire' };
+const LIVE_NOTES = { ...EAR_NOTES, sound: 'This browser couldn’t open a live conversation.', bad: 'The relay in Supabase doesn’t know live conversations yet. Send it again with: supabase functions deploy squire' };
 export const live = () => available && liveChosen() && !!code() && Date.now() >= liveRest && !!navigator.mediaDevices?.getUserMedia && 'RTCPeerConnection' in window;
 export function liveDown(why) { liveWhy = LIVE_NOTES[why] ? why : 'busy'; liveRest = Date.now() + REST; }
 export const liveNote = () => available && liveChosen() ? !code() ? 'Talking live needs your Lab code. Squire is talking the usual way for now.' : Date.now() < liveRest ? LIVE_NOTES[liveWhy].replace('The AI voice', 'Talking live').replace(DEVICE, '') + ' Squire is talking the usual way for now.' : '' : '';
